@@ -10,6 +10,7 @@ import LyricsPane from './components/LyricsPane.vue'
 import brandLogo from './ceru-logo.svg?inline'
 import { control, fmt, playing, position, remote, startRemote } from './useRemote'
 import { useLyricControls } from './useLyricControls'
+import { useLyricsWakeLock } from './useLyricsWakeLock'
 import { api } from './api'
 import { browserPlayback, observeOutput, returnDesktop, startBrowser } from './browserPlayback'
 
@@ -21,16 +22,27 @@ const modes = [
   { id: 'single', label: '单曲循环', value: { repeat: 'one', shuffle: false } },
 ]
 
-const phoneMedia = window.matchMedia?.(
-  '(max-width: 799px), (max-height: 620px) and (pointer: coarse)',
+const portraitMedia = window.matchMedia?.(
+  '(max-width: 799px) and (orientation: portrait)',
 )
+const landscapeMedia = window.matchMedia?.(
+  '(orientation: landscape) and (max-height: 620px) and (pointer: coarse)',
+)
+function readLayout() {
+  if (landscapeMedia?.matches) return 'landscape'
+  if (portraitMedia?.matches ?? (window.innerWidth < 800 && window.innerWidth <= window.innerHeight)) return 'portrait'
+  return 'desktop'
+}
 
 const queueOpen = ref(false)
 const queueButton = ref(null)
-const phoneLayout = ref(phoneMedia?.matches ?? window.innerWidth < 800)
+const layout = ref(readLayout())
+const phoneLayout = computed(() => layout.value !== 'desktop')
 const phoneLyrics = ref(false)
+const landscapeLyrics = ref(true)
 const desktopLyrics = ref(true)
-const lyricsOpen = computed(() => (phoneLayout.value ? phoneLyrics.value : desktopLyrics.value))
+const lyricViews = { portrait: phoneLyrics, landscape: landscapeLyrics, desktop: desktopLyrics }
+const lyricsOpen = computed(() => lyricViews[layout.value].value)
 const phonePanel = ref('')
 const sheet = ref(null)
 const sheetContent = ref('device')
@@ -51,9 +63,10 @@ const documentVisible = ref(!document.hidden)
 const lyricsActive = computed(
   () => lyricsVisible.value && !phonePanel.value && documentVisible.value,
 )
+useLyricsWakeLock(computed(() => lyricsActive.value && (remote.connected || Boolean(browserPlayback.session))))
 const visitedLyrics = ref(false)
 const { hidden: controlsHidden, wakeTap, holdLyricLayout } = useLyricControls(
-  computed(() => phoneLayout.value && lyricsActive.value && remote.connected),
+  computed(() => layout.value === 'portrait' && lyricsActive.value && remote.connected),
 )
 watch(
   lyricsActive,
@@ -114,15 +127,19 @@ function releaseButton(event) {
   pressedButton = null
 }
 
-function updatePhoneLayout(event) {
-  phoneLayout.value = event.matches
+function updatePhoneLayout() {
+  layout.value = readLayout()
+  ++coverChange
+  coverMotion?.cancel()
 }
 
-phoneMedia?.addEventListener?.('change', updatePhoneLayout)
+portraitMedia?.addEventListener?.('change', updatePhoneLayout)
+landscapeMedia?.addEventListener?.('change', updatePhoneLayout)
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', updateVisibility)
   document.removeEventListener(fullscreenEvent, updateFullscreen)
-  phoneMedia?.removeEventListener?.('change', updatePhoneLayout)
+  portraitMedia?.removeEventListener?.('change', updatePhoneLayout)
+  landscapeMedia?.removeEventListener?.('change', updatePhoneLayout)
   window.clearTimeout(volumeTimer)
 })
 
@@ -221,7 +238,7 @@ async function toggleLyrics() {
   const before = cover?.getBoundingClientRect()
   const change = ++coverChange
   coverMotion?.cancel()
-  phoneLyrics.value = !phoneLyrics.value
+  lyricViews[layout.value].value = !lyricsOpen.value
   if (!cover?.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
   await nextTick()
   if (change !== coverChange || !cover.isConnected || !phoneLayout.value) return
@@ -436,6 +453,7 @@ function openQueue() {
     :class="{
       'lyrics-mode': lyricsOpen,
       'phone-view': phoneLayout,
+      'phone-landscape': layout === 'landscape',
       'desktop-view': !phoneLayout,
       'side-open': lyricsOpen || queueOpen,
       'controls-hidden': controlsHidden,
@@ -904,7 +922,7 @@ function openQueue() {
         overlay-class="player-sheet-overlay"
         :style="{ '--cover-color': coverColor, height: leavingHeight }"
         aria-labelledby="settings-sheet-title"
-        :class="{ 'desktop-output-sheet': !phoneLayout }"
+        :class="{ 'desktop-output-sheet': !phoneLayout, 'landscape-sheet': layout === 'landscape' }"
         closeable
         @update:show="
           (value) => {

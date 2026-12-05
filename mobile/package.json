@@ -11,6 +11,7 @@
   "dependencies": {
     "@applemusic-like-lyrics/core": "0.7.2",
     "@applemusic-like-lyrics/vue": "0.7.2",
+    "nosleep.js": "0.12.0",
     "vant": "^4.10.2",
     "vite-plugin-singlefile": "^2.3.4",
     "vue": "^3.5.46"

@@ -413,74 +413,51 @@
   }
 }
 
-@media (orientation: landscape) and (max-height: 620px) {
-  .phone-view {
-    --rpx: clamp(0.4px, 0.13333333svh, 0.6px);
-  }
-  .phone-view .top-action {
-    min-height: 44px;
-  }
-  .phone-view .key,
-  .phone-view .key.main {
-    height: clamp(44px, 12svh, 62px);
-  }
-  .phone-view,
-  .phone-view.lyrics-mode {
-    --inset-x: 20px;
-    --top-gap: 6px;
-    --bottom-gap: 6px;
-  }
-  .phone-view .player,
-  .phone-view.lyrics-mode .player {
-    max-width: none;
-    grid-template: minmax(0, 1fr) auto minmax(38px, 14svh) minmax(48px, 17svh) 44px / repeat(
-        2,
-        minmax(0, 1fr)
-      );
-    gap: 0 20px;
-  }
-  .phone-view .artwork-frame {
-    grid-area: 1 / 1 / -1 / 2;
-  }
-  .phone-view .artwork {
-    width: min(100%, 82svh);
-  }
-  .phone-view .metadata,
-  .phone-view.lyrics-mode .metadata {
-    grid-area: 2 / 2;
-    padding: 0;
-  }
-  .phone-view .timeline {
-    grid-area: 3 / 2;
-  }
-  .phone-view .transport {
-    grid-area: 4 / 2;
-  }
-  .phone-view #view-tools {
-    grid-area: 5 / 2;
-  }
-  .phone-view.lyrics-mode .artwork-frame {
-    grid-area: 1 / 2;
-  }
-  .phone-view.lyrics-mode .artwork {
-    width: min(18svh, 100cqh);
-  }
-  .phone-view.lyrics-mode .lyrics-stage {
-    grid-area: 1 / 1 / -1 / 2;
-    margin-block: 0;
-  }
-  .phone-view .key svg {
-    width: 34px;
-  }
-  .phone-view .key.main svg {
-    width: 42px;
-  }
-  .phone-view .metadata h1,
-  .phone-view.lyrics-mode .metadata h1 {
-    font-size: 18px;
-  }
-  .phone-view .artist,
-  .phone-view.lyrics-mode .artist {
-    font-size: 14px;
-  }
+.phone-view.phone-landscape {
+  --rpx: clamp(0.4px, 0.133333svh, 0.58px);
+  --inset-x: clamp(12px, 3vw, 32px);
+  --top-gap: clamp(4px, 2dvh, 12px);
+  --bottom-gap: clamp(4px, 1.5dvh, 10px);
+  --transport-height: clamp(44px, 12dvh, 58px);
+  --phone-lyric-size: clamp(20px, 6dvh, 32px);
+  --lyric-line-inset: clamp(4px, 1vw, 12px);
 }
+.phone-view.phone-landscape .player {
+  max-width: none;
+  grid-template:
+    'cover lyrics' minmax(0, 1fr)
+    'info  lyrics' auto
+    'seek  lyrics' auto
+    'play  tools' var(--transport-height) / minmax(0, 0.88fr) minmax(0, 1.12fr);
+  column-gap: clamp(14px, 4vw, 44px);
+}
+.phone-landscape:not(.lyrics-mode) .player {
+  grid-template-areas: 'cover .' 'cover info' 'cover seek' 'cover play' 'cover tools' 'cover .';
+  grid-template-rows: minmax(0, 1fr) auto auto var(--transport-height) 44px minmax(0, 1fr);
+}
+.phone-view.phone-landscape .artwork-frame { grid-area: cover; }
+.phone-view.phone-landscape .artwork {
+  width: min(100%, 100cqh);
+  border-radius: clamp(6px, 2dvh, 12px);
+}
+.phone-view.phone-landscape .metadata {
+  grid-area: info;
+  padding: 2px 0;
+}
+.phone-view.phone-landscape .metadata h1 { font-size: clamp(16px, 4.6dvh, 21px); }
+.phone-view.phone-landscape .artist { font-size: clamp(12px, 3.5dvh, 16px); }
+.phone-view.phone-landscape .timeline { grid-area: seek; }
+.phone-view.phone-landscape .transport { grid-area: play; }
+.phone-view.phone-landscape #view-tools { grid-area: tools; }
+.phone-view.phone-landscape .lyrics-stage {
+  grid-area: lyrics;
+  margin: 0;
+}
+.phone-landscape .key svg { width: clamp(26px, 8dvh, 36px); }
+.phone-landscape .key.main svg { width: clamp(32px, 10dvh, 42px); }
+.settings-sheet.landscape-sheet {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block: 12px calc(12px + var(--phone-safe-bottom));
+}
+.landscape-sheet .output-list { flex-shrink: 0; }

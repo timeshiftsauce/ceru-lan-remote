@@ -186,7 +186,7 @@ onBeforeUnmount(() => {
 <template>
   <section
     class="lyrics-pane"
-    :class="{ 'touch-lyrics': touchLyrics, 'wake-tap': wakeTap }"
+    :class="{ 'phone-lyrics': phone, 'touch-lyrics': touchLyrics, 'wake-tap': wakeTap }"
     aria-label="同步歌词"
     @pointerover.capture="updatePointer"
     @pointerdown.capture="beginPress"
@@ -320,25 +320,23 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-@media (max-width: 799px), (max-height: 620px) and (pointer: coarse) {
-  .lyrics-pane {
-    mask-image: linear-gradient(transparent, #000 6%, #000 86%, transparent);
-  }
-  .lyrics-player {
-    --amll-lp-font-size: clamp(26px, min(9.2vw, 4.6svh), 43px);
-  }
-  .lyrics-player :deep(.amll-lyric-player.dom) {
-    --lyric-line-padding-x: var(--lyric-line-inset);
-    --amll-lp-line-padding-x: var(--lyric-line-padding-x);
-    --amll-lp-line-width-aspect: 1;
-    font-weight: 700;
-    line-height: 1.35;
-  }
-  .lyrics-player :deep([class*='lyricLineWrapper']) {
-    padding-block: 0.55em;
-  }
-  .plain-lyrics {
-    padding-inline: var(--lyric-line-inset);
-  }
+.phone-lyrics {
+  mask-image: linear-gradient(transparent, #000 6%, #000 86%, transparent);
+}
+.phone-lyrics .lyrics-player {
+  --amll-lp-font-size: var(--phone-lyric-size, clamp(26px, min(9.2vw, 4.6svh), 43px));
+}
+.phone-lyrics .lyrics-player :deep(.amll-lyric-player.dom) {
+  --lyric-line-padding-x: var(--lyric-line-inset);
+  --amll-lp-line-padding-x: var(--lyric-line-padding-x);
+  --amll-lp-line-width-aspect: 1;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.phone-lyrics .lyrics-player :deep([class*='lyricLineWrapper']) {
+  padding-block: 0.55em;
+}
+.phone-lyrics .plain-lyrics {
+  padding-inline: var(--lyric-line-inset);
 }
 </style>
