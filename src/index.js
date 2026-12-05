@@ -153,12 +153,12 @@ export default definePlugin((ctx) => {
     const action = String((body && body.action) || '')
     // 客户端约定 { action, value }；对象型参数（播放模式）放在 value 里。
     const options = body.value && typeof body.value === 'object' ? body.value : body
-    if (action === 'toggle') {
+    if (['toggle', 'play', 'pause'].includes(action)) {
       const player = await ctx.player.getState(READ())
-      if (player.status === 'playing') {
-        await ctx.player.pause(CONTROL())
+      if (action === 'pause' || (action === 'toggle' && player.status === 'playing')) {
+        if (player.status !== 'paused' && player.track) await ctx.player.pause(CONTROL())
       } else if (player.track) {
-        await ctx.player.play(undefined, CONTROL())
+        if (player.status !== 'playing') await ctx.player.play(undefined, CONTROL())
       } else {
         return { ok: true, note: '队列里还没有歌曲' }
       }

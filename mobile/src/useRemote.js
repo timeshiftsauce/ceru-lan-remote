@@ -1,6 +1,7 @@
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { showToast } from 'vant'
 import { api } from './api'
+import { clearSystemMedia, updateSystemMedia } from './mediaSession'
 import { browserControl, browserPlayback, browserPosition, observeOutput } from './browserPlayback'
 
 /** 页面共用的一份远端播放状态。 */
@@ -27,6 +28,7 @@ export const remote = reactive({
   positionCorrection: 0,
   timelineRevision: 0,
   devicesRevision: 0,
+  outputSession: 0,
 })
 
 // A fallback state read can trail the audio by a full background update (1 s).
@@ -81,6 +83,7 @@ function apply(data) {
   remote.repeat = data.repeat || 'off'
   remote.shuffle = Boolean(data.shuffle)
   remote.track = data.track || null
+  remote.outputSession = data.output?.session || 0
   remote.lyrics = data.lyrics || null
   const queue = data.queue || {}
   remote.favorite = data.favorite ?? null
@@ -134,9 +137,36 @@ export const position = computed(() => {
 
 export const playing = computed(() => browserPlayback.session ? browserPlayback.playing : remote.status === 'playing')
 
+function canControlSystemMedia() {
+  return !browserPlayback.other && (browserPlayback.session
+    ? remote.outputSession === browserPlayback.session
+    : remote.connected && !remote.outputSession && !browserPlayback.dlna)
+}
+
+function systemAction(name, details) {
+  if (!canControlSystemMedia() || browserPlayback.busy) return
+  const transport = { play: 'play', pause: 'pause', nexttrack: 'next', previoustrack: 'previous' }
+  if (transport[name]) return void control(transport[name])
+  const duration = browserPlayback.session ? browserPlayback.duration : remote.durationMs
+  const offset = (details.seekOffset ?? 10) * 1000
+  const current = browserPlayback.session ? browserPosition() : positionAt(performance.now())
+  const target = name === 'seekto' ? details.seekTime * 1000 :
+    current + (name === 'seekforward' ? offset : -offset)
+  if (duration > 0 && Number.isFinite(target)) void control('seek', Math.round(Math.max(0, Math.min(duration, target))))
+}
+
 export function startRemote() {
   if (started) return
   started = true
+  let pageActive = true
+  const syncMedia = () => {
+    if (!pageActive || !remote.track || !canControlSystemMedia()) return clearSystemMedia()
+    const local = browserPlayback.session
+    updateSystemMedia(remote.track, playing.value, local ? browserPosition() : positionAt(performance.now()),
+      local ? browserPlayback.duration : remote.durationMs, systemAction)
+  }
+  const stopMediaWatch = watch([() => remote.syncAt, () => remote.connected, () => browserPlayback.session,
+    () => browserPlayback.other, () => browserPlayback.playing, () => browserPlayback.duration], syncMedia)
   let events
   if (typeof EventSource === 'function') {
     events = api.events()
@@ -169,8 +199,12 @@ export function startRemote() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void refresh()
   })
+  window.addEventListener('pageshow', () => { pageActive = true; syncMedia() })
   window.addEventListener('pagehide', (event) => {
+    pageActive = false
+    clearSystemMedia()
     if (event.persisted) return
+    stopMediaWatch()
     events?.close()
     window.clearTimeout(timer)
     window.clearInterval(clockTimer)

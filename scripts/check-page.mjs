@@ -35,12 +35,19 @@ virtualConsole.on('jsdomError', (error) => {
 })
 virtualConsole.on('error', (...args) => problems.push(args.join(' ')))
 
+const mediaActions = new Map()
+const mediaSession = {
+  setActionHandler(name, handler) { if (handler) mediaActions.set(name, handler); else mediaActions.delete(name) },
+  setPositionState(value) { this.timeline = value },
+}
 const dom = new JSDOM(html, {
   url: base + '/',
   runScripts: 'dangerously',
   pretendToBeVisual: true,
   virtualConsole,
   beforeParse(window) {
+    Object.defineProperty(window.navigator, 'mediaSession', {value: mediaSession})
+    window.MediaMetadata = class { constructor(fields) { Object.assign(this, fields) } }
     Object.defineProperty(window, 'innerWidth', { value: 390 })
     window.fetch = (input, init) => fetch(new URL(String(input), base + '/'), init)
     window.ResizeObserver = class {
@@ -85,6 +92,18 @@ async function click(element) {
 try {
   // 1. 伴屏播放页
   await waitFor('伴屏挂载', () => doc.querySelector('.artwork'))
+  await waitFor('系统媒体面板接入电脑', () => mediaSession.metadata?.title === 'Fixture One')
+  mediaActions.get('play')({})
+  await waitFor('媒体键播放电脑', () => mediaSession.playbackState === 'playing')
+  mediaActions.get('play')({})
+  mediaActions.get('seekto')({seekTime: 33})
+  await waitFor('媒体面板跳转', () => host.player.positionMs === 33000)
+  assert.equal(host.player.status, 'playing')
+  mediaActions.get('pause')({})
+  await waitFor('媒体键暂停电脑', () => mediaSession.playbackState === 'paused')
+  mediaActions.get('seekto')({seekTime: 12})
+  await waitFor('暂停时跳转', () => host.player.positionMs === 12000)
+  assert.equal(host.player.status, 'paused')
   assert.ok(doc.querySelector('.key.main'), '播放键')
   assert.ok(doc.querySelector('[aria-label="上一首"]'), '上一首键')
   assert.ok(doc.querySelector('[aria-label="下一首"]'), '下一首键')
@@ -173,6 +192,9 @@ try {
   await click(rows[3])
   assert.equal(host.player.track.title, 'Fixture Four', '抽屉里点歌生效')
 
+  dom.window.dispatchEvent(new dom.window.Event('pagehide'))
+  assert.equal(mediaActions.size, 0)
+  assert.equal(mediaSession.metadata, null)
   assert.deepEqual(problems, [], '运行期无脚本错误')
   console.log('OK 页面冒烟通过：澜音伴屏 / 状态 / 播放暂停 / 切歌 / 音量 / 播放模式 / 队列点歌')
 } catch (error) {

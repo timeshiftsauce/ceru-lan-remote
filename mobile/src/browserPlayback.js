@@ -248,10 +248,10 @@ export async function returnDesktop() {
   } finally { returning = false; local.busy = false }
 }
 export async function browserControl(action, value, getPosition) {
-  if (!local.session || !['toggle', 'seek', 'volume', 'next', 'previous', 'play-index'].includes(action)) return false
+  if (!local.session || !['toggle', 'play', 'pause', 'seek', 'volume', 'next', 'previous', 'play-index'].includes(action)) return false
   if (local.busy) throw Error('正在切换播放设备')
-  if (action === 'toggle') {
-    if (audio.paused) await audio.play()
+  if (['toggle', 'play', 'pause'].includes(action)) {
+    if (action === 'play' || (action === 'toggle' && audio.paused)) await audio.play()
     else audio.pause()
   } else if (action === 'seek') audio.currentTime = value / 1000
   else if (action === 'volume') {
