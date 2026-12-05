@@ -34,14 +34,24 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
     })
     return (await advertised).includes(method)
   }
-  async function devices() {
-    if (!ctx.devices || (await ctx.permissions.query({ key: 'outputs' })).status !== 'granted')
-      return { items: [], hint: '请在澜音的插件权限中允许「控制播放设备」，以查看电脑输出和 DLNA 设备' }
-    const list = await ctx.devices.list(call('outputs'))
-    reflectSelection(list)
+  async function devices(scan = false) {
+    if (!ctx.devices || (await ctx.permissions.query({ key: 'outputs' })).status !== 'granted') {
+      const hint = '请在澜音的插件权限中允许「控制播放设备」，以查看电脑输出和 DLNA 设备'
+      if (scan) throw Error(hint)
+      return { items: [], hint }
+    }
+    const canScan = await supports('refreshDlna')
+    if (scan && !canScan) throw Error('请在电脑的音频输出设置中扫描设备')
+    const epoch = generation
+    const revision = devicesRevision
+    let list = await ctx.devices.list(call('outputs'))
+    if (scan) {
+      const discovered = await ctx.devices.refreshDlna(call('outputs'))
+      list = [...list.filter(item => item.kind === 'local'), ...discovered]
+    }
+    if (generation === epoch && devicesRevision === revision) reflectSelection(list)
     return { items: list.filter(item => item.available && ['local', 'dlna'].includes(item.kind)),
-      canScan: await supports('refreshDlna'),
-      canDisconnect: await supports('disconnectDlna') }
+      canScan, canDisconnect: await supports('disconnectDlna'), output: view() }
   }
   function reflectSelection(list) {
     if (!list?.some(item => typeof item.selected === 'boolean')) return false
@@ -78,6 +88,7 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
     if (!(await supports('disconnectDlna'))) {
       checkCastStopped(state || await read())
     } else if (!(await ctx.devices.disconnectDlna(id, call('outputs')))) {
+      await devices()
       throw Error('投屏设备已变化，请重新选择')
     }
     if (cast === id) {
@@ -230,11 +241,7 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
   }
 
   async function command(input) {
-    if (input.action === 'scan') {
-      if (!(await supports('refreshDlna'))) throw Error('请在电脑的音频输出设置中扫描设备')
-      await ctx.devices.refreshDlna(call('outputs'))
-      return devices()
-    }
+    if (input.action === 'scan') return devices(true)
     if (input.action === 'prepare') return prepare(input)
     if (input.action === 'reclaim') {
       const session = active

@@ -172,21 +172,24 @@ const settingsPending = ref(false)
 const scanAvailable = ref(false)
 const disconnectAvailable = ref(false)
 const scanning = ref(false)
+function displayOutputs({ items, hint, canScan, canDisconnect, output }) {
+  outputs.value = items
+  deviceHint.value = hint || ''
+  scanAvailable.value = !!canScan
+  disconnectAvailable.value = !!canDisconnect
+  observeOutput(output)
+}
 watch([phonePanel, () => remote.devicesRevision, () => remote.connected], async ([panel], _, onCleanup) => {
   if (panel !== 'device') return
   let current = true
   onCleanup(() => { current = false })
   try {
-    const { items, hint, canScan, canDisconnect } = await api.outputs()
+    const result = await api.outputs()
     if (!current) return
-    outputs.value = items
-    deviceHint.value = hint || ''
-    scanAvailable.value = !!canScan
-    disconnectAvailable.value = !!canDisconnect
+    displayOutputs(result)
   } catch {
     if (current) {
-      outputs.value = []
-      deviceHint.value = '暂时无法读取澜音的播放设备'
+      displayOutputs({ items: [], hint: '暂时无法读取澜音的播放设备' })
     }
   }
 })
@@ -195,9 +198,10 @@ async function scanOutputs() {
   if (scanning.value) return
   scanning.value = true
   try {
-    const { items } = await api.output({ action: 'scan' })
-    outputs.value = items
-    if (!items.some(item => item.kind === 'dlna')) showToast('未发现 DLNA 设备')
+    const result = await api.output({ action: 'scan' })
+    if (phonePanel.value !== 'device') return
+    displayOutputs(result)
+    if (!result.items.some(item => item.kind === 'dlna')) showToast('未发现 DLNA 设备')
   } catch (error) { showToast(error.message) }
   finally { scanning.value = false }
 }
@@ -969,7 +973,9 @@ function openQueue() {
           <Collapse v-if="localDevices.length" v-model="expandedOutput" accordion :border="false" class="local-outputs">
             <CollapseItem name="local" tag="button" title="电脑音频输出" icon="volume-o" :value="localDevices.length + ' 个'" center :border="false">
               <Cell v-for="device in localDevices" :key="device.id" tag="button" type="button" clickable :title="device.name"
-                :disabled="devicePending || !remote.connected" @click="selectOutput('local', device)" />
+                :aria-pressed="desktopSelected && !!device.selected" :disabled="devicePending || !remote.connected" @click="selectOutput('local', device)">
+                <template #right-icon><Icon v-if="desktopSelected && device.selected" name="checked" aria-hidden="true" /></template>
+              </Cell>
             </CollapseItem>
           </Collapse>
           <div class="dlna-heading">

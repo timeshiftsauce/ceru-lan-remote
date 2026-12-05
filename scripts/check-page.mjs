@@ -12,7 +12,18 @@ const plugin = loadArtifact(await readFile(path.join(root, 'dist', 'plugin.js'),
 const host = createMockHost()
 let listedOutputs = [{ kind: 'local', id: 'local:default', name: '系统默认扬声器', available: true }]
 let selectedOutput
-host.ctx.devices = { list: async () => listedOutputs, select: async id => { selectedOutput = id } }
+const room = { kind: 'dlna', id: 'dlna:room', name: '客厅音箱', available: true }
+host.ctx.capabilities = { get: async () => ({ available: true, methods: ['list', 'select', 'refreshDlna', 'disconnectDlna'] }) }
+host.ctx.devices = {
+  list: async () => listedOutputs.map(item => ({ ...item, selected: selectedOutput === item.id })),
+  select: async id => { selectedOutput = id },
+  refreshDlna: async () => { listedOutputs = [listedOutputs[0], room]; return [room] },
+  disconnectDlna: async id => {
+    if (id !== selectedOutput) return false
+    selectedOutput = 'local:default'
+    return true
+  },
+}
 await plugin.activate(host.ctx)
 
 const started = await host.actions.get('remote.start')({ lan: false }, host.operation())
@@ -137,13 +148,20 @@ try {
   const outputToggle = doc.querySelector('.local-outputs button[aria-expanded]')
   assert.equal(outputToggle.getAttribute('aria-expanded'), 'false')
   assert.equal(doc.querySelector('.playback-targets .van-button[aria-pressed="true"]').textContent.trim(), '澜音电脑')
-  listedOutputs = [...listedOutputs, { kind: 'dlna', id: 'dlna:room', name: '客厅音箱', available: true }]
-  host.emit('devices.changed', listedOutputs)
-  await waitFor('桌面扫描结果同步至打开的面板', () => doc.querySelector('.output-list').textContent.includes('客厅音箱'))
+  await click(doc.querySelector('.dlna-heading button'))
+  await waitFor('主动扫描显示音箱', () => doc.querySelector('.cast-outputs button')?.textContent.includes('客厅音箱'))
+  await click(doc.querySelector('.cast-outputs button'))
+  assert.equal(selectedOutput, room.id)
+  await click(doc.querySelector('.device-btn'))
+  await waitFor('打开面板时识别当前投屏', () => doc.querySelector('.cast-outputs button[aria-pressed="true"]'))
+  await click(doc.querySelector('.playback-targets button'))
+  assert.equal(selectedOutput, 'local:default', '从 DLNA 直接切回电脑')
+  await click(doc.querySelector('.device-btn'))
   await click(doc.querySelector('[aria-label="提高音量"]'))
   assert.ok(Math.abs(host.player.volume - 0.7) < 0.001, '音量 +10%')
-  await click(outputToggle)
-  assert.equal(outputToggle.getAttribute('aria-expanded'), 'true')
+  const localToggle = doc.querySelector('.local-outputs button[aria-expanded]')
+  await click(localToggle)
+  assert.equal(localToggle.getAttribute('aria-expanded'), 'true')
   const speaker = doc.querySelector('.local-outputs .van-collapse-item__content button')
   assert.equal(speaker.textContent.trim(), '系统默认扬声器')
   await click(speaker)

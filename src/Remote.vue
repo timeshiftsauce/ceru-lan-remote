@@ -136,7 +136,7 @@ onMounted(async () => {
         </div>
 
         <div v-if="current.running" class="access">
-          <span class="field-label">{{ phoneAddresses.length ? '手机访问地址' : '本机访问地址' }}</span>
+          <span class="field-label">{{ phoneAddresses.length ? '局域网 IP 与访问地址' : '本机访问地址' }}</span>
           <div v-for="address in shareAddresses" :key="address" class="address-row">
             <code>{{ address }}</code>
             <button type="button" class="copy" @click="copyAddress(address)">

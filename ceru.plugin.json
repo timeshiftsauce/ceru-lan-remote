@@ -3,7 +3,7 @@
     "manifestVersion": 3,
     "id": "local.lan-remote",
     "name": "澜音伴屏",
-    "version": "0.1.31",
+    "version": "0.1.32",
     "author": "时迁酱",
     "homepage": "https://shiqianjiang.cn",
     "license": "AGPL-3.0-only",
@@ -88,7 +88,7 @@
         {
           "key": "outputs",
           "name": "devices.control",
-          "reason": "显示并切换电脑音频输出，以及澜音已经发现的 DLNA 设备"
+          "reason": "选择电脑音频输出，扫描同一局域网的 DLNA 设备，开始或停止投屏"
         },
         {
           "key": "remote-serve",

@@ -1,6 +1,6 @@
 {
   "name": "lan-remote",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "author": "时迁酱",
   "homepage": "https://shiqianjiang.cn",
   "license": "AGPL-3.0-only",
@@ -22,13 +22,13 @@
     "preview:web": "node scripts/serve-preview.mjs"
   },
   "dependencies": {
-    "@shiqianjiang/ceru-plugin-sdk": "^3.0.0",
+    "@shiqianjiang/ceru-plugin-sdk": "3.0.3",
     "base64-js": "1.5.1",
     "fflate": "0.8.3"
   },
   "devDependencies": {
-    "@shiqianjiang/ceru-plugin-cli": "^3.0.0",
-    "@shiqianjiang/ceru-plugin-issuer": "3.0.1",
+    "@shiqianjiang/ceru-plugin-cli": "3.0.3",
+    "@shiqianjiang/ceru-plugin-issuer": "3.0.3",
     "esbuild": "0.28.2",
     "jsdom": "^31.0.1",
     "prettier": "^3.6.2",

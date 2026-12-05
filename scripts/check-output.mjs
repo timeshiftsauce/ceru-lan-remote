@@ -208,7 +208,8 @@ try {
   assert.equal(selected, speaker.id)
   await submit('prepare', { ticket })
   let scans = 0
-  ctx.devices.refreshDlna = async () => { scans++; return [dlna] }
+  const newlyFound = { ...dlna, id: 'dlna:second', name: '另一台音箱' }
+  ctx.devices.refreshDlna = async () => { scans++; return [dlna, newlyFound] }
   ctx.devices.disconnectDlna = async id => {
     if (id !== selected) return false
     selected = speaker.id
@@ -216,7 +217,9 @@ try {
     return true
   }
   ctx.devices.list = async () => [dlna, speaker].map(item => ({ ...item, selected: item.id === selected }))
-  assert.equal((await submit('scan')).canScan, true)
+  const scan = await submit('scan')
+  assert.equal(scan.canScan, true)
+  assert.deepEqual(scan.items.map(item => item.id), [speaker.id, dlna.id, newlyFound.id])
   assert.equal(scans, 1)
   await submit('dlna', { id: dlna.id })
   await assert.rejects(submit('disconnect', { id: 'dlna:old' }), /已变化/)

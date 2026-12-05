@@ -31,7 +31,7 @@
 | `audio-read` | `network.request` | 分段读取浏览器播放的音频 |
 | `audio-private` | `network.private` | 音源给出本机服务地址时，由插件读取音频 |
 | `source-audio` | `services.consume` | 向已适配的音源领取当前曲目的临时本机地址 |
-| `outputs` | `devices.control` | 列出和选择电脑音频输出和澜音已发现的 DLNA 设备 |
+| `outputs` | `devices.control` | 列出电脑音频输出，扫描同网 DLNA 设备，切换输出和停止投屏 |
 | `favorite-write` | `library.write` | 通过宿主的 `track.like` 操作收藏或取消收藏公开曲目 |
 | `remote-serve` | `network.serve` | 在电脑本机启动伴屏服务 |
 | `remote-lan` | `network.serve.lan` | 允许同一局域网内的手机访问 |
