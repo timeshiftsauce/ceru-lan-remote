@@ -12,11 +12,13 @@ ctx.storage = {
   delete: async key => saved.delete(key),
 }
 let mediaUrl = 'https://audio.example.test/one'
-ctx.music.tracks = { resolve: async () => ({ ok: true, url: mediaUrl }) }
+let expiresAt
+let upstream
+ctx.music.tracks = { resolve: async () => ({ ok: true, url: mediaUrl, expiresAt }) }
 const raw = Buffer.alloc(1024 * 1024 + 99)
 for (let n = 0; n < raw.length; n++) raw[n] = n % 251
 ctx.http = { async request({ headers, url }) {
-  assert.equal(url, mediaUrl)
+  assert.equal(url, upstream || mediaUrl)
   const [, a, b] = /^bytes=(\d+)-(\d+)$/.exec(headers.Range)
   const from = Number(a), end = Math.min(Number(b), raw.length - 1)
   assert.ok(end - from < 1024 * 1024)
@@ -51,6 +53,46 @@ try {
   await assert.rejects(submit('prepare', { ticket }), /音频地址/)
   assert.equal(player.volume, volume)
   assert.equal(player.status, 'playing')
+  mediaUrl = 'ceru-media://00000000-0000-4000-8000-000000000000'
+  expiresAt = Date.now() + 60000
+  let services = []
+  let address
+  ctx.plugins = {
+    list: async () => services,
+    use: async (id, service) => {
+      assert.equal(id, 'example.source')
+      assert.equal(service, 'browser-audio.fixture')
+      return { open: async input => {
+        assert.deepEqual(input, { trackId: player.track.ref.id, expiresAt })
+        return address
+      } }
+    },
+  }
+  await assert.rejects(submit('prepare', { ticket }), /支持浏览器接力/)
+  services = [{pluginId: 'example.source', services: [{id:'browser-audio.fixture'}]}]
+  await assert.rejects(submit('prepare', { ticket }), /已失效/)
+  address = {url:'https://example.test/private-audio'}
+  await assert.rejects(submit('prepare', { ticket }), /本机音频地址/)
+  const query = ctx.permissions.query
+  let denied = 'source-audio'
+  ctx.permissions.query = async arg => arg.key === denied ? {status:'denied'} : query(arg)
+  await assert.rejects(submit('prepare', { ticket }), /调用音源插件服务/)
+  address = {url:'http://127.0.0.1:15999/test-track'}
+  denied = 'audio-private'
+  await assert.rejects(submit('prepare', { ticket }), /局域网音频/)
+  ctx.permissions.query = query
+  upstream = address.url
+  const bridged = await submit('prepare', { ticket })
+  assert.equal(bridged.direct, '')
+  assert.ok(!JSON.stringify(bridged).includes('127.0.0.1'))
+  const segment = await fetch(url + bridged.proxy, {headers:{Range:'bytes=1000-1999'}})
+  assert.equal(segment.status, 206)
+  assert.deepEqual(Buffer.from(await segment.arrayBuffer()), raw.subarray(1000,2000))
+  assert.equal(player.volume, volume)
+  await submit('cancel', { ticket })
+  assert.equal((await fetch(url + bridged.proxy)).status, 404)
+  upstream = undefined
+  expiresAt = undefined
   mediaUrl = 'https://audio.example.test/one'
   const ready = await submit('prepare', { ticket })
   assert.equal(player.volume, volume)

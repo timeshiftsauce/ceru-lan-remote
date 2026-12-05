@@ -48,6 +48,27 @@ export function createBrowserOutput(ctx, call, notify) {
     if (cast && (!state.track || state.muted)) throw Error('请在电脑的「DLNA 投屏设备」中点当前设备旁的停止按钮，再选择输出')
   }
 
+  async function browserSource(ref, result) {
+    if (!result?.ok) throw Error(result?.error?.message || '音源未能解析这首歌')
+    if (!/^ceru-media:\/\//i.test(result.url)) return result
+    if ((await ctx.permissions.query({ key: 'source-audio' })).status !== 'granted')
+      throw Error('请在澜音的伴屏权限中允许调用音源插件服务')
+    const serviceId = 'browser-audio.' + ref.providerId
+    const providers = (await ctx.plugins.list()).filter(plugin =>
+      plugin.services.some(service => service.id === serviceId))
+    const provider = providers.length === 1 ? providers[0] : providers.find(p => p.pluginId === ref.pluginId)
+    if (!provider) throw Error('此曲目使用桌面媒体流，请更新音源和伴屏至支持浏览器接力的版本')
+    if (!Number.isSafeInteger(result.expiresAt) || result.expiresAt <= Date.now())
+      throw Error('音源未提供有效的临时播放凭据，请重新选择曲目')
+    const service = await ctx.plugins.use(provider.pluginId, serviceId)
+    const media = await service?.open({ trackId: ref.id, expiresAt: result.expiresAt })
+    if (!media?.url) throw Error('音源的临时播放地址已失效，请重新选择曲目')
+    const url = new URL(media.url)
+    if (url.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(url.hostname) ||
+        url.username || url.password) throw Error('音源未提供有效的本机音频地址')
+    return { url: url.href, expiresAt: result.expiresAt }
+  }
+
   async function prepare(input) {
     if (!validKey(input.owner) || !validKey(input.ticket)) throw Error('无效的浏览器会话')
     const session = active
@@ -75,8 +96,8 @@ export function createBrowserOutput(ctx, call, notify) {
       item = Number.isInteger(index) && queue.items[index]
     }
     if (!item?.ref) throw Error('没有可在浏览器播放的曲目')
-    const result = await ctx.music.tracks.resolve(item.ref, undefined, call('music-control'))
-    if (!result?.ok || !/^https?:\/\//i.test(result.url))
+    const result = await browserSource(item.ref, await ctx.music.tracks.resolve(item.ref, undefined, call('music-control')))
+    if (!/^https?:\/\//i.test(result.url))
       throw Error('此音源未提供浏览器可读取的音频地址')
     const url = new URL(result.url)
     if (url.username || url.password) throw Error('不支持此音频地址')
@@ -88,7 +109,7 @@ export function createBrowserOutput(ctx, call, notify) {
     if (generation !== epoch || active !== session || (pending && pending.until > Date.now() && pending.owner !== input.owner))
       throw Error('播放设备已变化，请重试')
     pending = { owner: input.owner, ticket: input.ticket, track: item, ref: item.ref, url: url.href,
-      headers: result.requestHeaders || {}, until: Date.now() + 60000, pick,
+      headers: result.requestHeaders || {}, expiresAt: result.expiresAt, until: Date.now() + 60000, pick,
       durationMs: Number(item.durationMs ?? item.metadata?.durationMs) || 0 }
     return { direct: loopback || Object.keys(pending.headers).length ? '' : url.href,
       proxy: '/api/audio/' + pending.ticket, playing: pick !== 'current' || player.status === 'playing',
@@ -269,6 +290,7 @@ export function createBrowserOutput(ctx, call, notify) {
   function audio(request, ticket) {
     const entry = active?.media.ticket === ticket ? active.media :
       pending?.ticket === ticket && pending.until >= Date.now() ? pending : null
+    if (entry?.expiresAt && entry.expiresAt <= Date.now()) return new Response(null, { status: 410 })
     return serveAudio(request, entry, (url, headers, signal) => {
       const options = call('audio-read')
       return ctx.http.request({ ...options, operation: { ...options.operation, signal },

@@ -30,6 +30,7 @@
 | `cover-read` | `network.request` | 读取当前封面，供手机和桌面伴屏取色 |
 | `audio-read` | `network.request` | 分段读取浏览器播放的音频 |
 | `audio-private` | `network.private` | 音源给出本机服务地址时，由插件读取音频 |
+| `source-audio` | `services.consume` | 向已适配的音源领取当前曲目的临时本机地址 |
 | `outputs` | `devices.control` | 列出和选择电脑音频输出和澜音已发现的 DLNA 设备 |
 | `favorite-write` | `library.write` | 通过宿主的 `track.like` 操作收藏或取消收藏公开曲目 |
 | `remote-serve` | `network.serve` | 在电脑本机启动伴屏服务 |
@@ -40,13 +41,43 @@
 ## 界面
 
 - 手机底栏和桌面右下角的投放图标打开设备面板。选择「此浏览器」后，网页优先直连音源，必要时使用插件的同源 Range 接口。澜音音量降为零，跟随浏览器播放。电脑的无感过渡提前进入下一首时，伴屏继续显示浏览器正在播放的封面、歌词、进度和队列高亮。浏览器播完才切歌，拖动进度或点歌词会保留原来的播放或暂停状态。浏览器连续 7 秒没有上报时，澜音暂停并恢复原音量。选回「澜音电脑」可交回播放。
-- 此模式需要音源提供可读取的 HTTP(S) 地址。`ceru-media://`、`ceru-local://` 曲目仅能在澜音中播放。
+- 对于 `ceru-media://`，已适配的音源可以通过伴屏代理接力播放。未适配的桌面媒体流和 `ceru-local://` 本地曲目仍由电脑播放。
 - 在「播放设备」中展开「电脑音频输出」可切换系统默认设备、扬声器或耳机。DLNA 的主动扫描和断开位于电脑澜音的「设置 → 播放与音效 → 音频输出」。伴屏可以打开电脑设置，并自动更新设备列表。
 - 手机点封面切换歌词，播放键控制播放和暂停。歌词页静置 5 秒后，底部控件淡出，顶部保留封面和歌名。滑动歌词可同时唤回底栏，首次轻点只唤回控件。底栏可见时，轻点歌词跳到该句，行底色在 0.8 秒内淡入淡出。长按时高亮，松手即消失。
 - 桌面左栏放封面和播放控制，右栏显示歌词或队列。交叉箭头切换随机，循环箭头在列表循环与单曲循环之间切换。手机底栏最右侧的模式图标可直接选列表循环、单曲循环和随机播放。
 - 手机队列用底部抽屉展示，两端按可视范围绘制队列。点行即点歌，行尾 `⋯` 可立即播放或从队列移除。队列打开时，点封面可收起队列并回到之前的视图。
 - 公开曲目可从伴屏收藏。宿主未向伴屏提供跨音源收藏状态查询，首次点击会设置为已收藏，再点可取消。本地和账号私有曲目隐藏收藏键。
 - 手机通过 SSE 长连接接收播放和队列状态，指令走同源 HTTP POST。长连接不可用时回退到状态轮询，播放进度在两次更新之间按本地时钟插值。
+
+## 音源插件如何适配浏览器接力
+
+如果音源返回浏览器能播放的 HTTP(S) 音频地址，可以直接接力。如果普通解析结果是宿主专用的 `ceru-media://`，音源可以通过下面的插件间服务，把本次已授权的音频交给伴屏。手机始终只请求伴屏的 `/api/audio/<ticket>`。
+
+1. **在音源清单声明服务。** 假设音源的 provider ID 是 `demo`，在 `manifest.provides.services` 中加入以下条目。服务名末尾使用实际的 provider ID。
+
+   ```json
+   { "id": "browser-audio.demo", "version": "1.0.0", "methods": ["open"] }
+   ```
+
+2. **保存本次解析对应的音频。** 在正常的 `tracks.resolve` 中校验账号和播放权限后，为这一次解析创建临时记录。普通解析结果照常交给澜音，并带上 `expiresAt`（Unix 毫秒时间戳）。用曲目 ID 和该时间戳识别这次解析，同一曲目并发解析时要能区分记录。音源在电脑回环地址提供浏览器能解码的音频，使用不透明的临时路径。账号退出或切换、插件停用、记录过期时，撤销对应地址。
+
+3. **注册 `open`。** 伴屏用 `{ trackId, expiresAt }` 领取刚才的记录。成功时返回 `{ url }`，记录不存在或已失效时返回 `null`。下例的 `lookupAuthorizedAudio` 由音源实现，它查找对应记录并复核当前授权。
+
+   ```js
+   ctx.services.register('browser-audio.demo', {
+     open(input, call) {
+       if (call.callerPluginId !== 'local.lan-remote') throw Error('调用方未授权')
+       if (typeof input?.trackId !== 'string' || !Number.isSafeInteger(input.expiresAt)) return null
+       if (input.expiresAt <= Date.now()) return null
+       const audio = lookupAuthorizedAudio(input.trackId, input.expiresAt)
+       return audio ? { url: audio.url } : null
+     }
+   })
+   ```
+
+4. **接入伴屏清单。** 向伴屏仓库提交一个可选依赖条目，放在 `manifest.uses.plugins`。例如 `{ "pluginId": "example.source", "service": "browser-audio.demo", "version": "^1.0.0", "optional": true }`。其中 `pluginId` 是音源的 manifest ID。安装包含该声明的伴屏和新版音源，并在澜音中允许伴屏调用音源服务、访问本机网络和分段读取音频。
+
+5. **验证播放与拖动。** `url` 使用 `http://127.0.0.1:<端口>/…` 或 IPv6 回环 `http://[::1]:<端口>/…`。音源处理单段 `Range` 请求，例如 `Range: bytes=1000-1999`。对长度为 8000 字节的测试音频，应返回 `206`、`Content-Range: bytes 1000-1999/8000`、正确的音频 MIME 和对应的 1000 字节；越界时返回 `416` 和 `Content-Range: bytes */8000`。在手机选「此浏览器」，从中段播放并拖动，确认网页的音频请求都发往伴屏。退出音源账号后再次请求原地址，应当无法读取音频。上游账号凭据始终由音源保管。
 
 ## 开发
 

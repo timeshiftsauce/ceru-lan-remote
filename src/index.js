@@ -407,6 +407,8 @@ export default definePlugin((ctx) => {
       await ensureGrant('lyrics-read', operation).catch(() => false)
       await ensureGrant('cover-read', operation).catch(() => false)
       await ensureGrant('audio-read', operation).catch(() => false)
+      await ensureGrant('audio-private', operation).catch(() => false)
+      await ensureGrant('source-audio', operation).catch(() => false)
       await ensureGrant('outputs', operation).catch(() => false)
       const operations = await ctx.app?.operations?.list().catch(() => [])
       favoriteSupported = Boolean(operations?.some(item => item.name === 'track.like'))

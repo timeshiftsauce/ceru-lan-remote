@@ -3,7 +3,7 @@
     "manifestVersion": 3,
     "id": "local.lan-remote",
     "name": "澜音伴屏",
-    "version": "0.1.24",
+    "version": "0.1.25",
     "author": "时迁酱",
     "homepage": "https://shiqianjiang.cn",
     "license": "AGPL-3.0-only",
@@ -41,7 +41,15 @@
       ]
     },
     "uses": {
+      "plugins": [
+        { "pluginId": "ceru.apple-music", "service": "browser-audio.am", "version": "^1.0.0", "optional": true }
+      ],
       "permissions": [
+        {
+          "key": "source-audio",
+          "name": "services.consume",
+          "reason": "向已适配的音源领取当前歌曲的临时音频地址，用于浏览器接力播放"
+        },
         {
           "key": "player-read",
           "name": "player.read",
