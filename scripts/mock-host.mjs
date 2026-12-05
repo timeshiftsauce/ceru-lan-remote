@@ -57,7 +57,7 @@ export function createMockHost() {
     player.status = 'playing'
   }
 
-  function startFakeServer(handler) {
+  function startFakeServer(handler, port = 0) {
     const server = http.createServer(async (req, res) => {
       const chunks = []
       for await (const chunk of req) chunks.push(chunk)
@@ -79,8 +79,13 @@ export function createMockHost() {
       res.on('close', () => stream.destroy())
       stream.pipe(res)
     })
-    return new Promise((resolve) => {
-      server.listen(0, '127.0.0.1', () => {
+    return new Promise((resolve, reject) => {
+      server.once('error', error => {
+        if (!port || error.code !== 'EADDRINUSE') return reject(error)
+        server.once('error', reject)
+        server.listen(0, '127.0.0.1')
+      })
+      server.once('listening', () => {
         const { port } = server.address()
         resolve({
           url: 'http://127.0.0.1:' + port,
@@ -88,6 +93,7 @@ export function createMockHost() {
           close: () => new Promise((done) => server.close(() => done())),
         })
       })
+      server.listen(port, '127.0.0.1')
     })
   }
 
@@ -107,7 +113,7 @@ export function createMockHost() {
       async getGranted() { return [] },
       async requestGroup() { return { status: 'granted', grants: [] } },
     },
-    server: { serve(handler) { return startFakeServer(handler) } },
+    server: { serve(handler, options) { return startFakeServer(handler, options?.port) } },
     events: {
       on(name, listener) {
         events.set(name, listener)

@@ -39,6 +39,8 @@ export default definePlugin((ctx) => {
   let handle = null
   let lan = false
   let starting = false
+  let lastPort = 0
+  const portKey = 'remote-last-port'
   let lastSeen = ''
   let lastError = ''
   let preview = null
@@ -47,8 +49,9 @@ export default definePlugin((ctx) => {
   let progress = null
   const feed = createStateFeed(snapshot, updatePreview)
   const output = createBrowserOutput(ctx, call, () => { if (handle) void feed.update() })
-  const lyrics = createLyricsService(ctx, () => ctx.player.getState(READ()), () => call('lyrics-read'))
-  const artwork = createArtworkService(ctx, () => ctx.player.getState(READ()), () => call('cover-read'))
+  const readPlayback = () => output.leader() || ctx.player.getState(READ())
+  const lyrics = createLyricsService(ctx, readPlayback, () => call('lyrics-read'))
+  const artwork = createArtworkService(ctx, readPlayback, () => call('cover-read'))
 
   function trackView(track) {
     if (!track) return null
@@ -96,29 +99,27 @@ export default definePlugin((ctx) => {
   async function snapshot() {
     const sampledAt = Math.max(Date.now(), lastSampledAt + 1)
     lastSampledAt = sampledAt
-    const player = await ctx.player.getState(READ())
-    const stateReadAt = Date.now()
+    const desktop = await ctx.player.getState(READ())
+    const desktopReadAt = Date.now()
+    let queue = null
+    try { queue = await readQueue() } catch { /* A player can be available without a queue. */ }
+    const leader = output.leader()
+    const player = leader ? { ...desktop, ...leader } : desktop
     const track = trackView(player.track)
     const artworkPath = artwork.observe(track?.artwork, sampledAt)
     if (artworkPath) track.artworkPath = artworkPath
     const lyricState = lyrics.snapshot(player.track?.ref, sampledAt)
-    if (sampledAt === lastSampledAt) playbackTrack = lyricState?.track ?? null
+    if (sampledAt === lastSampledAt) playbackTrack = leader ? null : lyricState?.track ?? null
     // The desktop's background state clock updates once per second. Progress
     // events carry the audio element's own position and time of observation.
-    const liveProgress = player.status === 'playing' && progress &&
-      progress.track === lyricState?.track && stateReadAt - progress.at <= 2500 &&
+    const liveProgress = !leader && player.status === 'playing' && progress &&
+      progress.track === lyricState?.track && desktopReadAt - progress.at <= 2500 &&
       (!player.durationMs || !progress.durationMs || Math.abs(progress.durationMs - player.durationMs) <= 1000)
       ? progress : null
-    let queue = null
-    try {
-      queue = await readQueue()
-    } catch {
-      queue = null
-    }
     const entries = Array.isArray(queue?.items) ? queue.items : []
     return {
       sampledAt,
-      playbackSampledAt: liveProgress?.at ?? stateReadAt,
+      playbackSampledAt: leader?.sampledAt ?? liveProgress?.at ?? desktopReadAt,
       sentAt: Date.now(),
       status: player.status,
       positionMs: liveProgress?.positionMs ?? Math.max(0, Number(player.positionMs) || 0),
@@ -134,7 +135,7 @@ export default definePlugin((ctx) => {
       favoriteAvailable: canFavorite(player.track?.ref),
       favoriteHint: favoriteGranted ? '' : '请在澜音的插件权限中允许修改收藏',
       queue: {
-        currentIndex: queue ? Number(queue.currentIndex) : -1,
+        currentIndex: output.queueIndex(queue),
         revision: queue?.revision,
         count: entries.length,
         items: entries.length <= 200 ? entries.map(queueItemView) : undefined,
@@ -172,7 +173,7 @@ export default definePlugin((ctx) => {
       if (!Number.isFinite(volume)) throw new Error('音量参数无效')
       await ctx.player.setVolume(Math.min(Math.max(volume, 0), 1), CONTROL())
     } else if (action === 'favorite') {
-      const { track } = await ctx.player.getState(READ())
+      const { track } = await readPlayback()
       const ref = track?.ref
       if (!ref || !lyrics.matches(ref, options.track)) throw new Error('当前曲目已变化，请重试')
       if (typeof options.liked !== 'boolean') throw new Error('收藏参数无效')
@@ -383,7 +384,7 @@ export default definePlugin((ctx) => {
     return result.status === 'granted'
   }
 
-  async function startServer(useLan, operation) {
+  async function startServer(useLan, operation, changePort) {
     if (starting) throw new Error('正在启动，请稍候')
     starting = true
     try {
@@ -411,23 +412,32 @@ export default definePlugin((ctx) => {
       favoriteSupported = Boolean(operations?.some(item => item.name === 'track.like'))
       favoriteGranted = favoriteSupported && await ensureGrant('favorite-write', operation).catch(() => false)
       lastFavorite = undefined
+      const saved = lastPort || await ctx.storage?.get(portKey)
+      const previous = Number.isInteger(saved) && saved > 0 && saved <= 65535 ? saved : 0
       await stopServer()
       await output.recover()
-      const started = await ctx.server.serve(handleRequest, {
-        lan: useLan,
+      const listen = port => ctx.server.serve(handleRequest, {
+        lan: useLan, port,
         permissionKey: 'remote-serve',
         ...(useLan ? { lanPermissionKey: 'remote-lan' } : {}),
       })
+      // The host falls back to a free port on EADDRINUSE and returns the actual binding.
+      let started = await listen(changePort ? 0 : previous)
+      if (changePort && started.port === previous) {
+        await started.close()
+        started = await listen(previous === 65535 ? 49152 : previous + 1)
+      }
       handle = started
+      lastPort = started.port
       lan = useLan
       lastError = ''
+      try { await ctx.storage?.set(portKey, lastPort) }
+      catch { lastError = '服务已启动，但本次端口未能保存' }
       void feed.update()
       await publish()
       return { running: true, url: started.url, port: started.port, lan }
     } catch (error) {
       lastError = String((error && error.message) || error)
-      handle = null
-      lan = false
       await publish()
       throw error
     } finally {
@@ -448,13 +458,17 @@ export default definePlugin((ctx) => {
 
   ctx.actions.register('remote.start', async (input, operation) => {
     const useLan = !(input && input.lan === false)
-    return startServer(useLan, operation)
+    return startServer(useLan, operation, input?.changePort === true)
   })
 
   ctx.actions.register('remote.stop', async () => {
-    await stopServer()
-    await publish()
-    return { running: false }
+    if (starting) throw Error('服务正在切换，请稍候')
+    starting = true
+    try {
+      await stopServer()
+      await publish()
+      return { running: false }
+    } finally { starting = false }
   })
 
   ctx.actions.register('remote.status', async () => {
@@ -475,7 +489,7 @@ export default definePlugin((ctx) => {
     const off = ctx.events?.on(
       event,
       (data) => {
-        if (event === 'player.progress' && handle && playbackTrack != null &&
+        if (event === 'player.progress' && handle && !output.view().session && playbackTrack != null &&
             Number.isFinite(data?.positionMs) && data.positionMs >= 0) {
           progress = { track: playbackTrack, at: Date.now(), positionMs: data.positionMs, durationMs: data.durationMs }
         } else if (event === 'player.changed') {

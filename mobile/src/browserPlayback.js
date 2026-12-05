@@ -6,7 +6,7 @@ export const browserPlayback = reactive({
   session: 0, other: 0, busy: false, playing: false, volume: 1, duration: 0, dlna: '',
 })
 let owner, audio, seq = 0, heartbeat, lastReport = 0, generation = 0
-let held, sending = false, dirty = false, seekPending = false, waiting = true
+let held, sending = false, dirty = false, seekPending = false, bufferTimer
 let lastMediaTime = -1, lastMovement = 0
 let nextTrack
 let returning = false
@@ -14,6 +14,7 @@ let returning = false
 const silence = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQIAAAAAAA=='
 const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('')
 const local = browserPlayback
+const wantsPlayback = () => Boolean(audio && !audio.paused && !audio.ended && !audio.error)
 export const browserPosition = () => held?.positionMs ?? Math.round((audio?.currentTime || 0) * 1000)
 
 function state() {
@@ -25,11 +26,14 @@ function state() {
     lastMovement = now
   }
   const durationMs = Number.isFinite(audio?.duration) ? Math.round(audio.duration * 1000) : 0
-  return { positionMs, durationMs, ended: Boolean(audio?.ended), playing: Boolean(audio && !audio.paused && !audio.ended &&
-    !waiting && now - lastMovement < 1500) }
+  const wantsPlay = wantsPlayback()
+  const buffering = wantsPlay && (now - lastMovement >= 1500 ||
+    ((audio.seeking || audio.readyState < 3) && now - lastMovement >= 500))
+  return { positionMs, durationMs, ended: Boolean(audio?.ended), buffering, playing: wantsPlay && !buffering }
 }
 function reset() {
   clearInterval(heartbeat)
+  clearTimeout(bufferTimer)
   local.session = 0
   local.playing = false
   local.duration = 0
@@ -52,7 +56,7 @@ export function observeOutput(output) {
 }
 async function report(force = false, seek = false) {
   if (!local.session || returning) return
-  local.playing = state().playing
+  local.playing = !held && wantsPlayback()
   seekPending ||= seek
   if (!force && Date.now() - lastReport < 950) return
   dirty = true
@@ -77,22 +81,33 @@ function getAudio() {
   audio = new Audio()
   audio.preload = 'auto'
   audio.setAttribute('playsinline', '')
-  function update(stalled, seek = false) {
-    waiting = stalled
+  function update(seek = false) {
+    clearTimeout(bufferTimer)
     if (!held) void report(true, seek)
   }
-  audio.addEventListener('waiting', () => update(true))
-  audio.addEventListener('seeking', () => update(true, true))
-  audio.addEventListener('playing', () => { lastMovement = performance.now(); update(false) })
-  audio.addEventListener('seeked', () => update(audio.paused || audio.readyState < 3, true))
-  audio.addEventListener('pause', () => update(true))
+  function buffer() {
+    clearTimeout(bufferTimer)
+    // A normal seek emits seeking/waiting even for already buffered media.
+    // Only stop the silent follower if the browser actually stays stalled.
+    state()
+    bufferTimer = setTimeout(() => update(), 520)
+  }
+  audio.addEventListener('waiting', buffer)
+  audio.addEventListener('seeking', buffer)
+  audio.addEventListener('playing', () => { lastMovement = performance.now(); update() })
+  audio.addEventListener('seeked', () => {
+    lastMovement = performance.now()
+    update(true)
+    if (audio.readyState < 3) buffer()
+  })
+  audio.addEventListener('pause', () => update())
   audio.addEventListener('timeupdate', () => { if (!held) void report() })
   audio.addEventListener('ended', () => {
     if (audio.ended && local.session && !local.busy) void nextTrack?.('ended').catch(error => showToast(error.message))
   })
   audio.addEventListener('error', () => {
     if (local.session && !local.busy) {
-      update(true)
+      update()
       showToast('浏览器播放中断，澜音已收到暂停请求')
     }
   })
@@ -183,9 +198,8 @@ export async function startBrowser(getDesktopPosition, pick = 'current', value =
     local.session = result.session
     seq = 0
     held = null
-    waiting = element.readyState < 3
     lastMovement = performance.now()
-    local.playing = state().playing
+    local.playing = wantsPlayback()
     local.duration = Number.isFinite(element.duration) ? Math.round(element.duration * 1000) : 0
     element.volume = local.volume
     element.muted = false

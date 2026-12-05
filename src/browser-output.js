@@ -87,7 +87,7 @@ export function createBrowserOutput(ctx, call, notify) {
       throw Error('请在澜音中允许插件分段读取音频')
     if (generation !== epoch || active !== session || (pending && pending.until > Date.now() && pending.owner !== input.owner))
       throw Error('播放设备已变化，请重试')
-    pending = { owner: input.owner, ticket: input.ticket, ref: item.ref, url: url.href,
+    pending = { owner: input.owner, ticket: input.ticket, track: item, ref: item.ref, url: url.href,
       headers: result.requestHeaders || {}, until: Date.now() + 60000, pick,
       durationMs: Number(item.durationMs ?? item.metadata?.durationMs) || 0 }
     return { direct: loopback || Object.keys(pending.headers).length ? '' : url.href,
@@ -100,7 +100,14 @@ export function createBrowserOutput(ctx, call, notify) {
       input.positionMs > 86400000 || typeof input.playing !== 'boolean') throw Error('播放进度无效')
     const durationMs = Number.isSafeInteger(input.durationMs) && input.durationMs > 0 && input.durationMs <= 86400000
       ? input.durationMs : 0
-    return { positionMs: input.positionMs, playing: input.playing, ended: input.ended === true, durationMs }
+    return { positionMs: input.positionMs, playing: input.playing, ended: input.ended === true,
+      buffering: input.buffering === true, durationMs, sampledAt: Date.now() }
+  }
+  function leader() {
+    if (!active) return null
+    return { track: active.media.track, positionMs: active.positionMs, sampledAt: active.sampledAt,
+      durationMs: active.durationMs || active.media.durationMs,
+      status: active.playing ? 'playing' : active.ended ? 'ended' : active.buffering ? 'loading' : 'paused' }
   }
   async function align(session, precise, phase = 'sync') {
     let state = await read()
@@ -109,12 +116,9 @@ export function createBrowserOutput(ctx, call, notify) {
     const desktopDuration = (!changed && state.durationMs) || session.media.durationMs
     const duration = session.durationMs && desktopDuration
       ? Math.min(session.durationMs, desktopDuration) : session.durationMs || desktopDuration
-    // Only the browser advances the queue. Park the silent follower before its
-    // own ended callback fires. A desktop already on the next song waits there.
-    const nearEnd = duration > 0 && session.positionMs >= duration - Math.min(4000, duration / 2)
     // A heartbeat has no authority to reselect a song. The desktop may crossfade
     // early, or the stream duration may differ from the catalog's metadata.
-    if ((phase === 'sync' && (changed || session.ended || nearEnd)) ||
+    if ((phase === 'sync' && (changed || session.ended)) ||
         (phase === 'release' && session.ended)) {
       if (state.status === 'playing') await ctx.player.pause(control())
       if (!changed && duration > 0) {
@@ -272,7 +276,12 @@ export function createBrowserOutput(ctx, call, notify) {
     })
   }
   return {
-    view, devices, devicesChanged, command, audio,
+    view, leader, devices, devicesChanged, command, audio,
+    queueIndex(queue) {
+      if (!queue || !active) return queue ? Number(queue.currentIndex) : -1
+      if (sameTrack(queue.items?.[queue.currentIndex]?.ref, active.media.ref)) return queue.currentIndex
+      return queue.items?.findIndex(item => sameTrack(item.ref, active.media.ref)) ?? -1
+    },
     desktopControl: task => serial(() => {
       if (active) throw Error('请在正在播放的浏览器中操作或切回澜音')
       return task()

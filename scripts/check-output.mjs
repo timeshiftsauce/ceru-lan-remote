@@ -85,14 +85,27 @@ try {
   assert.equal((await fetch(url + ready.proxy)).status, 404)
   const ending = session
   const endMs = player.durationMs - 18000 // The browser stream is shorter than the catalog duration.
-  await submit('sync', { session: ending, seq: 1, positionMs: endMs - 2500, durationMs: endMs, playing: true })
-  assert.equal(player.status, 'paused', '真正播完前停住静音的电脑')
+  const beforeCrossfade = await snap()
+  const refTwo = player.track.ref
+  host.emit('lyrics.changed', { track: refTwo, lines: [{text:'Two'}] })
+  await submit('sync', { session: ending, seq: 1, positionMs: endMs - 2500, durationMs: endMs, playing: true, seek: true })
+  assert.equal(player.status, 'playing', '曲尾拖动也保持播放')
   assert.ok(player.positionMs < endMs)
   await ctx.player.next() // The desktop's own ended event won the race.
   const nextId = player.track.ref.id
+  host.emit('player.changed')
+  host.emit('lyrics.changed', { track: player.track.ref, lines: [{text:'Three'}] })
   const playsBeforeEof = host.calls.filter(call => call === 'player.play').length
   await submit('sync', { session: ending, seq: 2, positionMs: endMs - 1700, playing: true })
   assert.equal(player.track.ref.id, nextId, '迟到的播放心跳不能选回上一首')
+  const shown = await snap()
+  assert.equal(shown.track.title, 'Fixture Two')
+  assert.equal(shown.track.artwork, beforeCrossfade.track.artwork)
+  assert.equal(shown.lyrics.track, beforeCrossfade.lyrics.track)
+  assert.equal(shown.queue.currentIndex, 1)
+  assert.equal(shown.status, 'playing')
+  assert.equal(shown.positionMs, endMs - 1700)
+  assert.equal((await (await fetch(url + '/api/lyrics?track=' + shown.lyrics.track)).json()).document.lines[0].text, 'Two')
   const ended = { session: ending, positionMs: endMs, playing: false, ended: true }
   await submit('sync', { ...ended, seq: 3 })
   const endTicket = 'e'.repeat(32)
@@ -102,12 +115,13 @@ try {
   assert.equal(host.calls.filter(call => call === 'player.play').length, playsBeforeEof)
   session = (await submit('commit', { ticket: endTicket, positionMs: 120, playing: true })).session
   assert.equal(player.track.ref.id, nextId)
+  assert.equal((await snap()).track.title, 'Fixture Three')
   assert.equal(player.status, 'playing')
   await assert.rejects(submit('sync', { ...ended, seq: 5 }), /已结束/)
   await assert.rejects(submit('prepare', { session: ending, ticket, pick: 'ended' }), /已结束/)
   await submit('return', { session, seq: 1, positionMs: 42000, playing: false })
   assert.deepEqual([player.positionMs, player.status, player.volume], [42000, 'paused', volume])
-  assert.equal(saved.size, 0)
+  assert.deepEqual([...saved.keys()], ['remote-last-port'])
   await submit('prepare', { ticket })
   const pausedLease = await submit('commit', { ticket, positionMs: 42000, playing: false })
   assert.equal(player.status, 'paused')

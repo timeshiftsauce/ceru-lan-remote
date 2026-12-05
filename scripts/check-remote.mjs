@@ -1,6 +1,7 @@
 // 离线验收：用模拟宿主跑通 dist/plugin.js 的 Logic 与内置 HTTP 服务。
 // 覆盖：路由、状态映射、控制指令、错误分支、启停。
 import assert from 'node:assert/strict'
+import { createServer } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,6 +13,8 @@ assert.equal(plugin.manifest.id, 'local.lan-remote', 'manifest id')
 
 const host = createMockHost()
 const { actions, viewStates, player, queueItems } = host
+const settings = new Map()
+host.ctx.storage = { get: async k => settings.get(k), set: async (k, v) => settings.set(k, v), delete: async k => settings.delete(k) }
 const lyricLine = { startTimeMs: 12000, endTimeMs: 14000, text: '音源歌词' }
 host.ctx.music.tracks = { lyrics: async (track) => ({ track, lines: [lyricLine], offsetMs: 0 }) }
 const favoriteWrites = []
@@ -261,6 +264,26 @@ try {
   refused = true
 }
 assert.equal(refused, true, '停止后端口关闭')
+
+const relaunched = createMockHost()
+relaunched.ctx.storage = host.ctx.storage
+await loadArtifact(await readFile(path.join(root, 'dist', 'plugin.js'), 'utf8')).activate(relaunched.ctx)
+const restart = (changePort = false) => relaunched.actions.get('remote.start')({ lan: false, changePort }, op())
+assert.equal((await restart()).port, started.port, '插件重新加载后复用上次端口')
+await relaunched.actions.get('remote.stop')()
+const occupied = createServer()
+await new Promise((resolve, reject) => occupied.once('error', reject).listen(started.port, '127.0.0.1', resolve))
+try {
+  const alternate = await restart()
+  assert.notEqual(alternate.port, started.port, '上次端口已占用')
+  assert.equal((await restart()).port, alternate.port, '记住冲突处理后的实际端口')
+  const manual = await restart(true)
+  assert.notEqual(manual.port, alternate.port, '手动换端口')
+  assert.equal((await restart()).port, manual.port)
+} finally {
+  await relaunched.actions.get('remote.stop')()
+  await new Promise(resolve => occupied.close(resolve))
+}
 
 for (const dispose of host.ctx.effects.disposers) await dispose()
 console.log('OK 离线验收通过：路由 / 状态 / 控制 / 错误分支 / 启停')

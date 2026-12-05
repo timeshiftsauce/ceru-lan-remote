@@ -80,6 +80,10 @@ function stop() {
   return run('stop', () => stopRemote())
 }
 
+function changePort() {
+  return run('port', () => startRemote({ lan: allowLan.value, changePort: true }))
+}
+
 async function copyAddress() {
   if (!shareAddress.value) return
   try {
@@ -174,6 +178,10 @@ onMounted(async () => {
           <button class="primary" type="button" :disabled="Boolean(pending)" @click="start">
             {{ pending === 'start' ? '正在启动…' : current.running ? '重启服务' : '启动服务' }}
           </button>
+          <button
+            v-if="current.running"
+            class="secondary" type="button" :disabled="Boolean(pending)" @click="changePort"
+          >{{ pending === 'port' ? '正在更换…' : '更换端口' }}</button>
           <button
             v-if="current.running"
             class="secondary"
