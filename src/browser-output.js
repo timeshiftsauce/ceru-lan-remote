@@ -24,18 +24,42 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
   function view() {
     return { session: active?.id || 0, generation, dlna: cast, devicesRevision, returnRequested: Boolean(active?.returnRequested) }
   }
+  let advertised
+  async function supports(method) {
+    if (typeof ctx.devices?.[method] !== 'function') return false
+    if (!ctx.capabilities?.get) return true
+    advertised ??= ctx.capabilities.get('devices').then(result => result.methods || []).catch(() => {
+      advertised = undefined
+      return []
+    })
+    return (await advertised).includes(method)
+  }
   async function devices() {
     if (!ctx.devices || (await ctx.permissions.query({ key: 'outputs' })).status !== 'granted')
       return { items: [], hint: '请在澜音的插件权限中允许「控制播放设备」，以查看电脑输出和 DLNA 设备' }
     const list = await ctx.devices.list(call('outputs'))
-    return { items: list.filter(item => item.available && ['local', 'dlna'].includes(item.kind)) }
+    reflectSelection(list)
+    return { items: list.filter(item => item.available && ['local', 'dlna'].includes(item.kind)),
+      canScan: await supports('refreshDlna'),
+      canDisconnect: await supports('disconnectDlna') }
+  }
+  function reflectSelection(list) {
+    if (!list?.some(item => typeof item.selected === 'boolean')) return false
+    const selected = list.find(item => item.kind === 'dlna' && item.selected)?.id || ''
+    if (cast !== selected) {
+      cast = selected
+      generation++
+      pending = null
+      notify()
+    }
+    return true
   }
 
-  async function devicesChanged() {
+  async function devicesChanged(list) {
     devicesRevision++
     const epoch = generation
     // The desktop unmutes its player when the user disconnects the renderer.
-    if (cast) {
+    if (!reflectSelection(list) && cast) {
       const state = await read().catch(() => null)
       if (epoch === generation && state?.track && state.muted === false) {
         cast = ''
@@ -47,6 +71,21 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
 
   function checkCastStopped(state) {
     if (cast && (!state.track || state.muted)) throw Error('请在电脑的「DLNA 投屏设备」中点当前设备旁的停止按钮，再选择输出')
+  }
+
+  async function disconnectCast(id, state) {
+    if (!id) return
+    if (!(await supports('disconnectDlna'))) {
+      checkCastStopped(state || await read())
+    } else if (!(await ctx.devices.disconnectDlna(id, call('outputs')))) {
+      throw Error('投屏设备已变化，请重新选择')
+    }
+    if (cast === id) {
+      cast = ''
+      generation++
+      pending = null
+      notify()
+    }
   }
 
   async function browserSource(ref, result) {
@@ -76,7 +115,7 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
     const epoch = generation
     if (session && input.owner !== session.owner) throw Error('另一台浏览器正在播放，请先切回澜音')
     const player = await read()
-    checkCastStopped(player)
+    if (!(await supports('disconnectDlna'))) checkCastStopped(player)
     let item = player.track
     const pick = input.pick || 'current'
     if (pick !== 'current') {
@@ -191,6 +230,11 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
   }
 
   async function command(input) {
+    if (input.action === 'scan') {
+      if (!(await supports('refreshDlna'))) throw Error('请在电脑的音频输出设置中扫描设备')
+      await ctx.devices.refreshDlna(call('outputs'))
+      return devices()
+    }
     if (input.action === 'prepare') return prepare(input)
     if (input.action === 'reclaim') {
       const session = active
@@ -205,23 +249,19 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
       return view()
     }
     return serial(async () => {
-      if (input.action === 'desktop' && !active) {
-        if (cast) checkCastStopped(await read())
-        if (cast) generation++
-        cast = ''
-        notify()
+      if (input.action === 'disconnect' || (input.action === 'desktop' && !active)) {
+        const id = input.id || (input.action === 'desktop' ? cast : '')
+        if (id && id !== cast) throw Error('投屏设备已变化，请重新选择')
+        await disconnectCast(id)
         return view()
       }
       if (input.action === 'local' || input.action === 'dlna') {
         if (input.action === 'dlna' && active) throw Error('请先切回澜音')
-        if (cast) {
-          const state = await read()
-          if (input.action === 'dlna' && cast === input.id && state.muted) return view()
-          checkCastStopped(state)
-        }
         const { items, hint } = await devices()
         const target = items.find(item => item.kind === input.action && item.id === input.id)
         if (!target) throw Error(hint || '此输出设备已不可用，请重新选择')
+        if (cast === target.id) return view()
+        if (cast && !(await supports('disconnectDlna'))) checkCastStopped(await read())
         await ctx.devices.select(target.id, call('outputs'))
         generation++
         pending = null
@@ -247,6 +287,7 @@ export function createBrowserOutput(ctx, call, notify, readQueue) {
         const original = prev?.volume ?? state.volume
         const current = { id: ++generation, owner: input.owner, volume: original,
           media: next, seq: 0, ...sample(input) }
+        if (cast) await disconnectCast(cast, state)
         if (!prev) await ctx.storage?.set(recoveryKey, original)
         active = current
         pending = null

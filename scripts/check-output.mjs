@@ -207,5 +207,28 @@ try {
   await submit('local', { id: speaker.id })
   assert.equal(selected, speaker.id)
   await submit('prepare', { ticket })
+  let scans = 0
+  ctx.devices.refreshDlna = async () => { scans++; return [dlna] }
+  ctx.devices.disconnectDlna = async id => {
+    if (id !== selected) return false
+    selected = speaker.id
+    player.muted = false
+    return true
+  }
+  ctx.devices.list = async () => [dlna, speaker].map(item => ({ ...item, selected: item.id === selected }))
+  assert.equal((await submit('scan')).canScan, true)
+  assert.equal(scans, 1)
+  await submit('dlna', { id: dlna.id })
+  await assert.rejects(submit('disconnect', { id: 'dlna:old' }), /已变化/)
+  assert.equal(selected, dlna.id)
+  await submit('disconnect', { id: dlna.id })
+  assert.equal(selected, speaker.id)
+  await submit('dlna', { id: dlna.id })
+  await submit('prepare', { ticket })
+  assert.equal(selected, dlna.id)
+  const handoff = await submit('commit', { ticket, positionMs: 45000, playing: player.status === 'playing' })
+  assert.equal(selected, speaker.id)
+  assert.equal(player.volume, 0)
+  await submit('return', { session: handoff.session, seq: 1, positionMs: 46000, playing: true })
   console.log('OK 音频 Range、自然曲终、迟到的心跳与切歌请求、交接恢复、电脑声卡及 DLNA 回切')
 } finally { await host.actions.get('remote.stop')() }

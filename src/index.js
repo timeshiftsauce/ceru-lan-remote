@@ -529,8 +529,8 @@ export default definePlugin((ctx) => {
     if (handle) void feed.update()
   }, READ())
   if (offLyrics) ctx.effects.add(offLyrics)
-  const offDevices = ctx.events?.on('devices.changed', () => {
-    if (handle) void output.devicesChanged()
+  const offDevices = ctx.events?.on('devices.changed', (list) => {
+    if (handle) void output.devicesChanged(list)
   }, call('outputs'))
   if (offDevices) ctx.effects.add(offDevices)
   const offPermissions = ctx.events?.on('permissions.changed', async ({ keys }) => {

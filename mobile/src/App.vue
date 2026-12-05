@@ -169,15 +169,20 @@ const deviceAddress = window.location.host
 const deviceHint = ref('')
 const devicePending = ref(false)
 const settingsPending = ref(false)
+const scanAvailable = ref(false)
+const disconnectAvailable = ref(false)
+const scanning = ref(false)
 watch([phonePanel, () => remote.devicesRevision, () => remote.connected], async ([panel], _, onCleanup) => {
   if (panel !== 'device') return
   let current = true
   onCleanup(() => { current = false })
   try {
-    const { items, hint } = await api.outputs()
+    const { items, hint, canScan, canDisconnect } = await api.outputs()
     if (!current) return
     outputs.value = items
     deviceHint.value = hint || ''
+    scanAvailable.value = !!canScan
+    disconnectAvailable.value = !!canDisconnect
   } catch {
     if (current) {
       outputs.value = []
@@ -185,6 +190,17 @@ watch([phonePanel, () => remote.devicesRevision, () => remote.connected], async 
     }
   }
 })
+
+async function scanOutputs() {
+  if (scanning.value) return
+  scanning.value = true
+  try {
+    const { items } = await api.output({ action: 'scan' })
+    outputs.value = items
+    if (!items.some(item => item.kind === 'dlna')) showToast('未发现 DLNA 设备')
+  } catch (error) { showToast(error.message) }
+  finally { scanning.value = false }
+}
 
 async function openOutputSettings() {
   if (settingsPending.value) return
@@ -204,6 +220,9 @@ async function selectOutput(kind, device) {
   try {
     if (kind === 'browser') {
       if (!browserPlayback.session) await startBrowser(() => position.value)
+    } else if (kind === 'disconnect') {
+      observeOutput(await api.output({ action: 'disconnect', id: device.id }))
+      showToast('已停止投屏')
     } else if (kind === 'local') {
       observeOutput(await api.output({ action: 'local', id: device.id }))
       await returnDesktop()
@@ -214,7 +233,7 @@ async function selectOutput(kind, device) {
         observeOutput(await api.output({ action: 'dlna', id: device.id }))
         showToast('已选择 DLNA 设备，投屏由澜音控制')
       } else if (browserPlayback.dlna) {
-        observeOutput(await api.output({ action: 'desktop' }))
+        observeOutput(await api.output({ action: 'desktop', id: browserPlayback.dlna }))
       }
     }
     phonePanel.value = ''
@@ -955,7 +974,8 @@ function openQueue() {
           </Collapse>
           <div class="dlna-heading">
             <h3>DLNA 投屏设备</h3>
-            <VanButton class="device-settings-link" size="small" icon="setting-o" :loading="settingsPending" :disabled="!remote.connected" @click="openOutputSettings">电脑设置</VanButton>
+            <VanButton v-if="scanAvailable" class="device-settings-link" size="small" icon="replay" :loading="scanning" :disabled="!remote.connected" @click="scanOutputs">扫描设备</VanButton>
+            <VanButton v-else class="device-settings-link" size="small" icon="setting-o" :loading="settingsPending" :disabled="!remote.connected" @click="openOutputSettings">电脑设置</VanButton>
           </div>
           <CellGroup v-if="dlnaDevices.length" :border="false" class="cast-outputs">
             <Cell v-for="device in dlnaDevices" :key="device.id" tag="button" type="button" center clickable icon="tv-o"
@@ -963,10 +983,12 @@ function openQueue() {
               <template #right-icon><Icon v-if="browserPlayback.dlna === device.id" name="checked" aria-hidden="true" /></template>
             </Cell>
           </CellGroup>
+          <Cell v-if="disconnectAvailable && browserPlayback.dlna" tag="button" type="button" icon="stop-circle-o" clickable
+            title="停止投屏" :disabled="devicePending || !remote.connected" @click="selectOutput('disconnect', { id: browserPlayback.dlna })" />
           <p v-if="devicePending" class="device-note" role="status">正在切换播放设备…</p>
           <p v-else-if="deviceHint" class="device-note">{{ deviceHint }}</p>
-          <p v-else-if="browserPlayback.dlna" class="device-note">切换前，请在电脑的音频输出设置中停止投屏。</p>
-          <p v-else-if="!dlnaDevices.length && remote.connected" class="device-note">在电脑的音频输出设置中扫描附近设备。</p>
+          <p v-else-if="!disconnectAvailable && browserPlayback.dlna" class="device-note">切换前，请在电脑的音频输出设置中停止投屏。</p>
+          <p v-else-if="!dlnaDevices.length && remote.connected" class="device-note">{{ scanAvailable ? '点击「扫描设备」查找同一局域网的音箱或电视。' : '在电脑的音频输出设置中扫描附近设备。' }}</p>
         </div>
         <p v-else-if="track">{{ byline }}</p>
         <div id="phone-settings-content"></div>
