@@ -1,0 +1,124 @@
+{
+  "manifest": {
+    "manifestVersion": 3,
+    "id": "local.lan-remote",
+    "name": "澜音伴屏",
+    "version": "0.1.23",
+    "author": "时迁酱",
+    "homepage": "https://shiqianjiang.cn",
+    "license": "AGPL-3.0-only",
+    "description": "在同一 Wi-Fi 下，用手机看同步歌词、管理队列，控制电脑上的澜音播放。",
+    "engines": {
+      "hostApi": "^3.0.0",
+      "logicRuntime": "ceru-js@1"
+    },
+    "entry": {
+      "logic": {
+        "module": "logic.main"
+      },
+      "views": [
+        {
+          "id": "remote",
+          "kind": "component",
+          "module": "view.remote"
+        }
+      ]
+    },
+    "provides": {
+      "actions": [
+        {
+          "id": "remote.start",
+          "title": "启动伴屏服务"
+        },
+        {
+          "id": "remote.stop",
+          "title": "停止伴屏服务"
+        },
+        {
+          "id": "remote.status",
+          "title": "读取伴屏服务状态"
+        }
+      ]
+    },
+    "uses": {
+      "permissions": [
+        {
+          "key": "player-read",
+          "name": "player.read",
+          "reason": "在伴屏显示当前播放状态与播放队列"
+        },
+        {
+          "key": "player-control",
+          "name": "player.control",
+          "reason": "在伴屏切歌、暂停、拖动进度、调整音量和播放模式"
+        },
+        {
+          "key": "music-control",
+          "name": "music.control",
+          "reason": "允许伴屏播放和管理队列中来自其他音源的曲目"
+        },
+        {
+          "key": "lyrics-read",
+          "name": "music.read",
+          "reason": "在伴屏显示当前曲目的歌词"
+        },
+        {
+          "key": "cover-read",
+          "name": "network.request",
+          "reason": "读取当前歌曲的封面，为伴屏背景提取主色调"
+        },
+        {
+          "key": "audio-read",
+          "name": "network.request",
+          "reason": "为浏览器分段读取当前所选歌曲的音频"
+        },
+        {
+          "key": "audio-private",
+          "name": "network.private",
+          "reason": "当音源返回电脑本地或局域网 HTTP 音频地址时读取分段"
+        },
+        {
+          "key": "outputs",
+          "name": "devices.control",
+          "reason": "显示并切换电脑音频输出，以及澜音已经发现的 DLNA 设备"
+        },
+        {
+          "key": "remote-serve",
+          "name": "network.serve",
+          "reason": "在电脑本机启动伴屏服务"
+        },
+        {
+          "key": "remote-lan",
+          "name": "network.serve.lan",
+          "reason": "允许同一局域网内的手机访问伴屏"
+        },
+        {
+          "key": "favorite-write",
+          "name": "library.write",
+          "reason": "在伴屏收藏或取消收藏当前歌曲"
+        }
+      ]
+    },
+    "ui": {
+      "pages": [
+        {
+          "id": "remote",
+          "title": "澜音伴屏",
+          "mount": "sidebar",
+          "icon": {
+            "kind": "host",
+            "name": "server"
+          },
+          "group": "library",
+          "view": "remote"
+        }
+      ]
+    }
+  },
+  "framework": "vue",
+  "entries": {
+    "logic.main": "src/index.js",
+    "view.remote": "src/Remote.vue"
+  },
+  "output": "dist/plugin.js"
+}

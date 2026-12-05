@@ -1,0 +1,486 @@
+/* Single-screen compact player. Both views share the last three grid rows. */
+.phone-view {
+  --inset-x: clamp(18px, 8.9vw, 60px);
+  --lyric-line-inset: clamp(10px, 3.2vw, 16px);
+  --top-gap: 2.5svh;
+  --bottom-gap: 2.7svh;
+  --cover-top: calc(var(--phone-safe-top) + var(--top-gap));
+  --bottom: calc(var(--phone-safe-bottom) + var(--bottom-gap));
+  --metadata-height: max(48px, calc(118 * var(--rpx)));
+  --timeline-height: max(40px, calc(92 * var(--rpx)));
+  --transport-height: clamp(56px, calc(132 * var(--rpx) + 1svh), 122px);
+  --tools-height: clamp(44px, calc(94 * var(--rpx) + 0.5svh), 84px);
+  --small-cover: max(48px, calc(124 * var(--rpx)));
+  --cover-gap: clamp(12px, 2.5svh, 26px);
+  --info-gap: clamp(5px, calc(12 * var(--rpx)), 10px);
+  --ink-secondary: rgb(255 255 255 / 80%);
+  display: block;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--cover-top) calc(var(--phone-safe-right) + var(--inset-x))
+    var(--bottom) calc(var(--phone-safe-left) + var(--inset-x));
+}
+.phone-view .ambient {
+  background: linear-gradient(135deg, #304d72, #25364d 55%, #1e2c45);
+}
+.phone-view .ambient img {
+  filter: blur(55px) saturate(1.15);
+  opacity: 0.94;
+}
+.phone-view .ambient::after {
+  background: linear-gradient(155deg, #0b132123 0%, #09132840 60%, #07102670);
+  background-color: color-mix(in srgb, var(--cover-color, transparent) 34%, transparent);
+}
+.phone-view .player {
+  position: relative;
+  grid-template:
+    minmax(0, 1fr) var(--metadata-height) var(--timeline-height) var(--transport-height)
+    var(--tools-height) / var(--small-cover) minmax(0, 1fr);
+  align-content: stretch;
+  align-items: center;
+  justify-items: stretch;
+  width: 100%;
+  height: 100%;
+  max-width: 720px;
+  gap: 0;
+  padding: 0;
+}
+@media (orientation: portrait) {
+  .phone-view.lyrics-mode .song-actions.has-fullscreen {
+    margin-right: calc(4px - var(--inset-x));
+  }
+  .phone-view .player {
+    /* Keep controls aligned with the full-size square even on short tablets. */
+    max-width: min(720px, calc(100dvh - var(--cover-top) - var(--bottom) -
+      var(--metadata-height) - var(--timeline-height) - var(--transport-height) - var(--tools-height) - var(--cover-gap) - var(--info-gap)));
+  }
+  .phone-view:not(.lyrics-mode) .player {
+    grid-template-rows: minmax(0, 0.32fr) auto minmax(var(--cover-gap), 0.68fr)
+      var(--metadata-height) var(--info-gap) var(--timeline-height) var(--transport-height) var(--tools-height);
+  }
+  .phone-view:not(.lyrics-mode) .artwork-frame {
+    grid-row: 2;
+    container-type: normal;
+    aspect-ratio: 1;
+  }
+  .phone-view:not(.lyrics-mode) .artwork {
+    width: 100%;
+  }
+  .phone-view:not(.lyrics-mode) .metadata { grid-row: 4; }
+  .phone-view:not(.lyrics-mode) .timeline { grid-row: 6; }
+  .phone-view:not(.lyrics-mode) .transport { grid-row: 7; }
+  .phone-view:not(.lyrics-mode) #view-tools { grid-row: 8; }
+}
+.phone-view :is(.now-playing, .console, .player-controls, .control-stack) {
+  display: contents;
+}
+.phone-view .artwork-frame {
+  position: relative;
+  z-index: 2;
+  grid-area: 1 / 1 / 2 / -1;
+  align-self: stretch;
+  container-type: size;
+}
+.phone-view .artwork {
+  transform-origin: top left;
+  aspect-ratio: 1;
+  width: min(100%, 100cqh);
+  border-radius: clamp(6px, 2.4vw, 16px);
+}
+.phone-view .sleeve {
+  box-shadow: 0 2px 12px #0003;
+}
+.phone-view .metadata {
+  grid-area: 2 / 1 / 3 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  column-gap: 6px;
+}
+.phone-view .metadata-copy {
+  grid-area: 1 / 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.phone-view .song-actions {
+  grid-area: 1 / 2;
+  align-self: center;
+}
+.phone-view.lyrics-mode :is(.lyrics-stage, .metadata) {
+  animation: remote-lyric-enter 360ms ease-out both;
+}
+.phone-view:not(.lyrics-mode) .metadata {
+  animation: remote-info-return 300ms ease-out both;
+}
+.phone-view .metadata h1,
+.phone-view .artist {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  grid-column: 1;
+  margin: 0;
+  line-height: 1.28;
+  letter-spacing: 0;
+}
+.phone-view .metadata h1 {
+  font-size: max(19px, calc(44 * var(--rpx)));
+  font-weight: 650;
+  line-height: 1.22;
+}
+.phone-view .artist {
+  font-size: max(14px, calc(30 * var(--rpx)));
+  color: rgb(255 255 255 / 74%);
+  font-weight: 400;
+}
+.phone-view .status {
+  grid-column: 1;
+  font-size: clamp(11px, calc(22 * var(--rpx)), 16px);
+}
+.song-actions {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-right: -6px;
+}
+.round-action {
+  display: grid;
+  position: relative;
+  place-items: center;
+  width: clamp(36px, 12.2vw, 51px);
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: white;
+}
+.round-action::before {
+  content: '';
+  position: absolute;
+  width: clamp(26px, 7.8vw, 36px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ffffff36;
+}
+.round-action svg {
+  position: relative;
+  width: clamp(16px, 4.6vw, 22px);
+  height: auto;
+}
+.desktop-view .round-action:active::before,
+.phone-view .round-action[data-pressed]::before {
+  background: #ffffff56;
+}
+.phone-view .timeline {
+  --seek-rail: clamp(5px, calc(11 * var(--rpx)), 8px);
+  grid-area: 3 / 1 / 4 / -1;
+  margin: 0;
+}
+.phone-view .range:not(.vol-slider) {
+  --slider-fill: #ffffff96;
+  --slider-track: #ffffff3c;
+  height: clamp(26px, calc(56 * var(--rpx)), 40px);
+  touch-action: none;
+}
+.phone-view .timeline .range::-webkit-slider-runnable-track {
+  height: var(--seek-rail);
+  transition: height 180ms ease;
+  border-radius: 99px;
+}
+.phone-view .timeline .range::-moz-range-track,
+.phone-view .timeline .range::-moz-range-progress {
+  height: var(--seek-rail);
+  transition: height 180ms ease;
+  border-radius: 99px;
+}
+.phone-view .timeline.scrubbing {
+  --seek-rail: clamp(10px, calc(22 * var(--rpx)), 15px);
+}
+.phone-view .timeline.scrubbing .range {
+  --slider-fill: #ffffffe0;
+}
+.phone-view .timeline.scrubbing .times {
+  color: #ffffffc7;
+}
+.phone-view .timeline .range::-webkit-slider-thumb {
+  width: 0;
+  height: 0;
+}
+.phone-view .timeline .range::-moz-range-thumb {
+  width: 0;
+  height: 0;
+}
+.phone-view .times {
+  font-weight: 550;
+  color: #ffffff70;
+  transition: color 180ms ease;
+  font-size: clamp(11px, calc(24 * var(--rpx)), 19px);
+}
+.phone-view .transport,
+.phone-view #view-tools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  place-items: center;
+  margin: 0;
+  gap: 0;
+}
+.phone-view .transport {
+  grid-area: 4 / 1 / 5 / -1;
+}
+.phone-view .key,
+.phone-view .key.main {
+  width: min(100%, max(48px, calc(136 * var(--rpx))));
+  height: min(var(--transport-height), max(48px, calc(132 * var(--rpx))));
+  border: 0;
+  background: none;
+  color: #fff;
+  box-shadow: none;
+}
+.phone-view .key svg {
+  width: max(36px, calc(94 * var(--rpx)));
+  height: auto;
+}
+.phone-view .key.main svg {
+  width: max(43px, calc(114 * var(--rpx)));
+  height: auto;
+}
+.phone-view :is(.transport .key, #view-tools .top-action, .round-action) {
+  touch-action: manipulation;
+  scale: 1;
+  transition: scale 210ms cubic-bezier(0.2, 0.8, 0.25, 1), background-color 180ms ease-out;
+}
+.phone-view :is(.transport .key, #view-tools .top-action, .round-action)[data-pressed] {
+  scale: 1.09;
+  transition-duration: 115ms, 100ms;
+}
+.phone-view :is(.transport .key, #view-tools .top-action)[data-pressed] {
+  background-color: rgb(255 255 255 / 13%);
+}
+.phone-view .round-action::before {
+  transition: background-color 140ms ease-out;
+}
+.phone-view #view-tools {
+  grid-area: 5 / 1 / 6 / -1;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.phone-view .top-action {
+  position: relative;
+  touch-action: manipulation;
+  display: grid;
+  place-items: center;
+  min-width: max(44px, calc(88 * var(--rpx)));
+  min-height: max(44px, calc(84 * var(--rpx)));
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  color: var(--ink-secondary);
+}
+.phone-view .top-action svg {
+  width: max(21px, calc(48 * var(--rpx)));
+  height: auto;
+  stroke-width: 2.4;
+}
+.phone-view .round-action svg {
+  width: max(17px, calc(36 * var(--rpx)));
+  stroke-width: 2.3;
+}
+.phone-view .round-action {
+  width: max(44px, calc(92 * var(--rpx)));
+  height: max(44px, calc(86 * var(--rpx)));
+}
+.phone-view .round-action::before {
+  width: max(27px, calc(58 * var(--rpx)));
+}
+.phone-view .lyrics-toggle[aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: max(28px, calc(60 * var(--rpx)));
+  aspect-ratio: 1;
+  border-radius: 6px;
+  background: #ffffff42;
+}
+.phone-view .queue-label,
+.phone-view .queue-count {
+  display: none;
+}
+.phone-view.lyrics-mode {
+  --top-gap: clamp(16px, 4svh, 40px);
+}
+.phone-view.lyrics-mode .player {
+  grid-template-rows:
+    var(--small-cover) minmax(0, 1fr) var(--timeline-height) var(--transport-height)
+    var(--tools-height);
+}
+.phone-view.lyrics-mode .artwork-frame {
+  grid-area: 1 / 1;
+}
+.phone-view.lyrics-mode .artwork {
+  width: 100%;
+  border-radius: 6px;
+}
+.phone-view.lyrics-mode .metadata {
+  grid-area: 1 / 2;
+  padding-left: 2.2vw;
+}
+.phone-view.lyrics-mode .metadata h1 {
+  font-size: max(16px, calc(36 * var(--rpx)));
+}
+.phone-view.lyrics-mode .artist {
+  font-size: max(13px, calc(27 * var(--rpx)));
+}
+.phone-view .lyrics-stage {
+  grid-area: 2 / 1 / 3 / -1;
+  min-height: 0;
+  align-self: stretch;
+  margin-top: 2svh;
+  /* The line's own padding brings the text back to the cover and timeline edge. */
+  margin-inline: calc(0px - var(--lyric-line-inset));
+}
+.phone-view .lyrics-stage.concealed {
+  inset: 0;
+  margin: 0;
+}
+.settings-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: 86vh;
+  max-height: min(86svh, calc(100dvh - var(--phone-safe-top)));
+  padding: 24px calc(24px + var(--phone-safe-right))
+    calc(20px + var(--phone-safe-bottom)) calc(24px + var(--phone-safe-left));
+}
+.settings-sheet h2, .settings-sheet #phone-settings-content { flex: none; }
+.settings-sheet :deep(.van-popup__close-icon--top-right) {
+  right: calc(var(--phone-safe-right) + var(--van-popup-close-icon-margin));
+}
+.settings-sheet h2 {
+  margin: 0 40px 6px 0;
+  font-size: 19px;
+}
+.settings-sheet p {
+  color: var(--muted);
+  margin: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.settings-sheet .deck {
+  margin-top: 16px;
+}
+
+.phone-view.lyrics-mode :is(.timeline, .transport, #view-tools) {
+  position: relative;
+  z-index: 1;
+  transition: opacity 180ms ease;
+}
+.phone-view.controls-hidden :is(.timeline, .transport, #view-tools) {
+  opacity: 0;
+  pointer-events: none;
+}
+@media (orientation: portrait) {
+  .phone-view.lyrics-mode:is(.controls-hidden, .hold-lyric-layout) .lyrics-stage {
+    grid-area: 2 / 1 / -1 / -1;
+  }
+  .phone-view.lyrics-mode.hold-lyric-layout .lyrics-pane {
+    /* Keep AMLL's drag viewport stable, but end the fade above the returning controls. */
+    mask-size: 100% calc(100% - var(--timeline-height) - var(--transport-height) - var(--tools-height));
+    mask-repeat: no-repeat;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone-view.lyrics-mode :is(.metadata, .lyrics-stage),
+  .phone-view:not(.lyrics-mode) .metadata {
+    animation: none;
+  }
+  .phone-view :is(.transport .key, #view-tools .top-action, .round-action)[data-pressed] {
+    scale: 1;
+  }
+  .phone-view .timeline .range::-webkit-slider-runnable-track { transition: none; }
+  .phone-view .timeline .range::-moz-range-track,
+  .phone-view .timeline .range::-moz-range-progress,
+  .phone-view .times { transition: none; }
+  .phone-view.lyrics-mode :is(.timeline, .transport, #view-tools) {
+    transition: none;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 620px) {
+  .phone-view {
+    --rpx: clamp(0.4px, 0.13333333svh, 0.6px);
+  }
+  .phone-view .top-action {
+    min-height: 44px;
+  }
+  .phone-view .key,
+  .phone-view .key.main {
+    height: clamp(44px, 12svh, 62px);
+  }
+  .phone-view,
+  .phone-view.lyrics-mode {
+    --inset-x: 20px;
+    --top-gap: 6px;
+    --bottom-gap: 6px;
+  }
+  .phone-view .player,
+  .phone-view.lyrics-mode .player {
+    max-width: none;
+    grid-template: minmax(0, 1fr) auto minmax(38px, 14svh) minmax(48px, 17svh) 44px / repeat(
+        2,
+        minmax(0, 1fr)
+      );
+    gap: 0 20px;
+  }
+  .phone-view .artwork-frame {
+    grid-area: 1 / 1 / -1 / 2;
+  }
+  .phone-view .artwork {
+    width: min(100%, 82svh);
+  }
+  .phone-view .metadata,
+  .phone-view.lyrics-mode .metadata {
+    grid-area: 2 / 2;
+    padding: 0;
+  }
+  .phone-view .timeline {
+    grid-area: 3 / 2;
+  }
+  .phone-view .transport {
+    grid-area: 4 / 2;
+  }
+  .phone-view #view-tools {
+    grid-area: 5 / 2;
+  }
+  .phone-view.lyrics-mode .artwork-frame {
+    grid-area: 1 / 2;
+  }
+  .phone-view.lyrics-mode .artwork {
+    width: min(18svh, 100cqh);
+  }
+  .phone-view.lyrics-mode .lyrics-stage {
+    grid-area: 1 / 1 / -1 / 2;
+    margin-block: 0;
+  }
+  .phone-view .key svg {
+    width: 34px;
+  }
+  .phone-view .key.main svg {
+    width: 42px;
+  }
+  .phone-view .metadata h1,
+  .phone-view.lyrics-mode .metadata h1 {
+    font-size: 18px;
+  }
+  .phone-view .artist,
+  .phone-view.lyrics-mode .artist {
+    font-size: 14px;
+  }
+}

@@ -1,0 +1,160 @@
+/* 深色基调：Vant 4 的 CSS 变量统一覆盖，所有组件自动跟随 */
+:root {
+  /* Also inherited by the player sheets that Vant teleports to body. */
+  --phone-safe-top: env(safe-area-inset-top, 0px);
+  --phone-safe-right: env(safe-area-inset-right, 0px);
+  --phone-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --phone-safe-left: env(safe-area-inset-left, 0px);
+  /* Width-relative sizing on the phone's 750-unit design grid. */
+  --rpx: clamp(0.4px, min(0.13333333vw, 0.25svh), 0.86px);
+  color-scheme: dark;
+  --bg: #12181a;
+  --panel: #151821;
+  --panel-2: #1c2029;
+  --line: #262b38;
+  --fg: #f3f5f2;
+  --muted: #bdc8c3;
+  --dim: #a2ada8;
+  --accent: #b6e6cd;
+
+  --van-black: var(--bg);
+  --van-background: var(--bg);
+  --van-background-2: var(--panel);
+  --van-background-3: var(--panel-2);
+  --van-text-color: var(--fg);
+  --van-text-color-2: var(--muted);
+  --van-text-color-3: var(--dim);
+  --van-border-color: var(--line);
+  --van-active-color: #ffffff14;
+  --van-gray-1: var(--panel);
+  --van-gray-2: var(--panel-2);
+  --van-gray-3: var(--line);
+  --van-gray-8: var(--muted);
+  --van-popup-background: #171a23;
+  --van-action-sheet-background: #171a23;
+  --van-toast-background: #273733f5;
+}
+
+@media (max-width: 799px), (max-height: 620px) and (pointer: coarse) {
+  :root:is(:fullscreen, :-webkit-full-screen) {
+    /* Some mobile browsers report zero when system bars overlay fullscreen. */
+    --phone-safe-top: max(28px, env(safe-area-inset-top, 0px), env(safe-area-max-inset-top, 0px));
+    --phone-safe-right: max(env(safe-area-inset-right, 0px), env(safe-area-max-inset-right, 0px));
+    --phone-safe-bottom: max(12px, env(safe-area-inset-bottom, 0px), env(safe-area-max-inset-bottom, 0px));
+    --phone-safe-left: max(env(safe-area-inset-left, 0px), env(safe-area-max-inset-left, 0px));
+  }
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:disabled,
+input:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+:where(button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eq i {
+    animation: none !important;
+    height: 7px;
+  }
+}
+
+.van-toast {
+  border-radius: 12px;
+}
+
+.van-overlay.player-sheet-overlay {
+  background: rgb(8 10 18 / 28%);
+}
+.van-popup.player-sheet {
+  --muted: #ffffffc2;
+  --dim: #ffffff9e;
+  --accent: #fff;
+  background: #292c35;
+  background: color-mix(in srgb, var(--cover-color, #333844) 34%, #23252d);
+  box-shadow: inset 0 1px 0 #ffffff30, 0 -8px 36px #0002;
+}
+.settings-sheet.device-popover-enter-active, .settings-sheet.player-drawer-enter-active {
+  transition: transform 300ms cubic-bezier(.2,.78,.22,1), opacity 220ms ease-out;
+}
+.settings-sheet.device-popover-leave-active, .settings-sheet.player-drawer-leave-active {
+  transition: transform 210ms cubic-bezier(.35,0,.65,1), opacity 180ms ease-in;
+}
+.desktop-output-sheet {
+  transform-origin: bottom right;
+}
+.device-popover-enter-from, .device-popover-leave-to {
+  transform: translateY(14px) scale(.94);
+  opacity: 0;
+}
+.player-drawer-enter-from, .player-drawer-leave-to {
+  transform: translateY(100%);
+  opacity: .65;
+}
+@media (prefers-reduced-motion: reduce) {
+  .van-popup.settings-sheet { transition-duration: 1ms; }
+  .settings-sheet:is(.device-popover-enter-from, .device-popover-leave-to, .player-drawer-enter-from, .player-drawer-leave-to) {
+    transform: none;
+  }
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .van-popup.player-sheet {
+    background: linear-gradient(158deg, #ffffff19, #ffffff04 68%), rgb(24 26 34 / 65%);
+    background-color: color-mix(in srgb, var(--cover-color, #343a48) 25%, rgb(18 20 26 / 56%));
+    -webkit-backdrop-filter: blur(24px) saturate(1.3);
+    backdrop-filter: blur(24px) saturate(1.3);
+  }
+}
+
+@keyframes remote-lyric-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes remote-info-return {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phone-view .lyrics-player {
+    animation: remote-info-return 320ms ease-out both;
+  }
+}

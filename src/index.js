@@ -1,0 +1,508 @@
+import { definePlugin } from '@shiqianjiang/ceru-plugin-sdk'
+import { renderPage } from './page.js'
+import { createStateFeed } from './state-feed.js'
+import { createLyricsService } from './lyrics-service.js'
+import { createArtworkService } from './artwork-service.js'
+import { createBrowserOutput } from './browser-output.js'
+
+/**
+ * 每次调用都带一个合成 OperationContext：宿主用它做超时与取消。
+ * 说明：局域网请求没有真实用户操作，宿主 3.0.x 接受这种后台操作。
+ */
+function call(permissionKey, timeoutMs = 15000) {
+  return {
+    permissionKey,
+    operation: {
+      id: 'lan-remote-' + Math.random().toString(36).slice(2) + Date.now().toString(36),
+      deadlineAt: Date.now() + timeoutMs,
+      signal: new AbortController().signal,
+    },
+  }
+}
+
+/** 读取播放状态与队列。 */
+const READ = () => call('player-read')
+/** 播放器控制：暂停、切歌、进度、音量、模式。 */
+const CONTROL = () => call('player-control')
+
+const JSON_HEADERS = {
+  'content-type': 'application/json; charset=utf-8',
+  'cache-control': 'no-store',
+}
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS })
+}
+
+export default definePlugin((ctx) => {
+  /** @type {{ url: string, port: number, close: () => Promise<void> } | null} */
+  let handle = null
+  let lan = false
+  let starting = false
+  let lastSeen = ''
+  let lastError = ''
+  let preview = null
+  let lastSampledAt = 0
+  let playbackTrack = null
+  let progress = null
+  const feed = createStateFeed(snapshot, updatePreview)
+  const output = createBrowserOutput(ctx, call, () => { if (handle) void feed.update() })
+  const lyrics = createLyricsService(ctx, () => ctx.player.getState(READ()), () => call('lyrics-read'))
+  const artwork = createArtworkService(ctx, () => ctx.player.getState(READ()), () => call('cover-read'))
+
+  function trackView(track) {
+    if (!track) return null
+    const meta = track.metadata || {}
+    const artists = Array.isArray(meta.artists) ? meta.artists.filter(Boolean) : []
+    return {
+      title: String(track.title || ''),
+      artist: artists.length ? artists.join(' / ') : String(track.subtitle || ''),
+      album: typeof meta.album === 'string' ? meta.album : String(meta.album?.title || ''),
+      artwork: String(meta.artworkUrl || ''),
+      durationMs: Number(track.durationMs ?? meta.durationMs ?? 0) || 0,
+      providerId: String((track.ref && track.ref.providerId) || ''),
+    }
+  }
+
+  function queueItemView(item, index) {
+    const view = trackView(item)
+    return {
+      index,
+      title: view?.title || '未知曲目',
+      artist: view?.artist || '',
+      artwork: view?.artwork || '',
+      durationMs: view?.durationMs || 0,
+    }
+  }
+
+  let favoriteSupported = false
+  let favoriteGranted = false
+  let lastFavorite
+  function canFavorite(ref) {
+    return favoriteSupported && ref?.kind === 'track' && ref.scope === 'provider' &&
+      !ref.connectionId && !['local', 'private'].includes(ref.providerId) &&
+      /^[\w.-]{1,128}$/.test(ref.providerId) && typeof ref.id === 'string' &&
+      ref.id.length > 0 && ref.id.length <= 512
+  }
+
+  let queueCache
+  function readQueue() {
+    if (!queueCache || Date.now() >= queueCache.expires) {
+      queueCache = { expires: Date.now() + 4000, data: ctx.queue.get(READ()) }
+    }
+    return queueCache.data
+  }
+
+  async function snapshot() {
+    const sampledAt = Math.max(Date.now(), lastSampledAt + 1)
+    lastSampledAt = sampledAt
+    const player = await ctx.player.getState(READ())
+    const stateReadAt = Date.now()
+    const track = trackView(player.track)
+    const artworkPath = artwork.observe(track?.artwork, sampledAt)
+    if (artworkPath) track.artworkPath = artworkPath
+    const lyricState = lyrics.snapshot(player.track?.ref, sampledAt)
+    if (sampledAt === lastSampledAt) playbackTrack = lyricState?.track ?? null
+    // The desktop's background state clock updates once per second. Progress
+    // events carry the audio element's own position and time of observation.
+    const liveProgress = player.status === 'playing' && progress &&
+      progress.track === lyricState?.track && stateReadAt - progress.at <= 2500 &&
+      (!player.durationMs || !progress.durationMs || Math.abs(progress.durationMs - player.durationMs) <= 1000)
+      ? progress : null
+    let queue = null
+    try {
+      queue = await readQueue()
+    } catch {
+      queue = null
+    }
+    const entries = Array.isArray(queue?.items) ? queue.items : []
+    return {
+      sampledAt,
+      playbackSampledAt: liveProgress?.at ?? stateReadAt,
+      sentAt: Date.now(),
+      status: player.status,
+      positionMs: liveProgress?.positionMs ?? Math.max(0, Number(player.positionMs) || 0),
+      durationMs: Math.max(0, Number(player.durationMs) || 0),
+      volume: Number(player.volume) || 0,
+      muted: Boolean(player.muted),
+      output: output.view(),
+      repeat: player.repeat || 'off',
+      shuffle: Boolean(player.shuffle),
+      track,
+      lyrics: lyricState,
+      favorite: lastFavorite && lastFavorite.track === lyricState?.track ? lastFavorite.liked : null,
+      favoriteAvailable: canFavorite(player.track?.ref),
+      favoriteHint: favoriteGranted ? '' : '请在澜音的插件权限中允许修改收藏',
+      queue: {
+        currentIndex: queue ? Number(queue.currentIndex) : -1,
+        revision: queue?.revision,
+        count: entries.length,
+        items: entries.length <= 200 ? entries.map(queueItemView) : undefined,
+      },
+    }
+  }
+
+  function positiveMs(value) {
+    const ms = Number(value)
+    if (!Number.isFinite(ms)) throw new Error('进度参数无效')
+    return Math.min(Math.max(Math.round(ms), 0), 24 * 60 * 60 * 1000)
+  }
+
+  async function runControl(body) {
+    const action = String((body && body.action) || '')
+    // 客户端约定 { action, value }；对象型参数（播放模式）放在 value 里。
+    const options = body.value && typeof body.value === 'object' ? body.value : body
+    if (action === 'toggle') {
+      const player = await ctx.player.getState(READ())
+      if (player.status === 'playing') {
+        await ctx.player.pause(CONTROL())
+      } else if (player.track) {
+        await ctx.player.play(undefined, CONTROL())
+      } else {
+        return { ok: true, note: '队列里还没有歌曲' }
+      }
+    } else if (action === 'next') {
+      await ctx.player.next(CONTROL())
+    } else if (action === 'previous') {
+      await ctx.player.previous(CONTROL())
+    } else if (action === 'seek') {
+      await ctx.player.seek(positiveMs(body.value), CONTROL())
+    } else if (action === 'volume') {
+      const volume = Number(body.value)
+      if (!Number.isFinite(volume)) throw new Error('音量参数无效')
+      await ctx.player.setVolume(Math.min(Math.max(volume, 0), 1), CONTROL())
+    } else if (action === 'favorite') {
+      const { track } = await ctx.player.getState(READ())
+      const ref = track?.ref
+      if (!ref || !lyrics.matches(ref, options.track)) throw new Error('当前曲目已变化，请重试')
+      if (typeof options.liked !== 'boolean') throw new Error('收藏参数无效')
+      if (!canFavorite(ref)) throw new Error('伴屏暂不支持收藏这首歌')
+      if ((await ctx.permissions.query({ key: 'favorite-write' })).status !== 'granted') {
+        throw new Error('请在澜音的插件权限中允许修改收藏')
+      }
+      const artists = Array.isArray(track.metadata?.artists) ? track.metadata.artists : []
+      await ctx.app.call('track.like', {
+        track: {
+          ref: { kind: 'track', providerId: ref.providerId, id: ref.id },
+          title: String(track.title || '').slice(0, 512),
+          metadata: { artists: artists.slice(0, 32).map(artist => String(artist).slice(0, 256)) },
+        },
+        liked: options.liked,
+      }, call('favorite-write'))
+      lastFavorite = { track: options.track, liked: options.liked }
+    } else if (action === 'mode') {
+      const mode = {}
+      if (['off', 'one', 'all'].includes(options.repeat)) mode.repeat = options.repeat
+      if (typeof options.shuffle === 'boolean') mode.shuffle = options.shuffle
+      if (!Object.keys(mode).length) throw new Error('播放模式参数无效')
+      await ctx.player.setMode(mode, CONTROL())
+    } else if (action === 'play-index' || action === 'remove-index') {
+      const queue = await ctx.queue.get(READ())
+      if (options.revision != null && queue.revision !== options.revision) {
+        throw new Error('播放队列刚刚变化，请重新选择')
+      }
+      const index = Number(options.index ?? options.value)
+      const item = Number.isInteger(index) ? (queue.items || [])[index] : undefined
+      if (!item || !item.ref) throw new Error('这首歌已不在队列中')
+      // Keep the original queue entry, including provider metadata and its position.
+      if (action === 'play-index') await ctx.player.play(item.ref, CONTROL())
+      else await ctx.queue.remove([item.ref], CONTROL())
+    } else {
+      throw new Error('未知操作：' + action)
+    }
+    return { ok: true }
+  }
+
+  async function bodyJson(request) {
+    try {
+      const text = await request.text()
+      if (!text) return {}
+      const data = JSON.parse(text)
+      return data && typeof data === 'object' ? data : {}
+    } catch {
+      return {}
+    }
+  }
+
+  async function handleRequest(request) {
+    const url = new URL(request.url)
+    const path = url.pathname
+    if (path.startsWith('/api/audio/') && ['GET', 'HEAD'].includes(request.method)) {
+      return output.audio(request, path.slice('/api/audio/'.length))
+    }
+    if (path === '/api/outputs' && request.method === 'GET') {
+      try { return json(await output.devices()) }
+      catch { return json({ items: [], hint: '暂时无法读取澜音的播放设备' }) }
+    }
+    if (path === '/api/output' && request.method === 'POST') {
+      try { return json(await output.command(await bodyJson(request))) }
+      catch (error) { return json({ error: String(error?.message || error) }, 409) }
+    }
+    if (path === '/api/output-settings' && request.method === 'POST') {
+      if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return json({ error: '请求格式无效' }, 415)
+      try {
+        const opened = await ctx.router.push({ name: 'settings' })
+        if (!opened && (await ctx.router.current())?.name !== 'settings') throw Error()
+        return json({ ok: true })
+      } catch { return json({ error: '请在电脑上打开澜音设置，选择「播放与音效」' }, 409) }
+    }
+    if (request.method === 'GET' && (path === '/' || path === '/index.html')) {
+      return new Response(renderPage(), {
+        headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+      })
+    }
+    if (request.method === 'GET' && path === '/api/state') {
+      try {
+        return json(await snapshot())
+      } catch (error) {
+        return json({ error: String((error && error.message) || error) }, 500)
+      }
+    }
+    if (request.method === 'GET' && path === '/api/queue') {
+      try {
+        const queue = await readQueue()
+        const offset = Math.max(0, Math.trunc(Number(url.searchParams.get('offset')) || 0))
+        const limit = Math.min(128, Math.max(1, Math.trunc(Number(url.searchParams.get('limit')) || 80)))
+        const items = queue.items.slice(offset, offset + limit).map((item, i) => queueItemView(item, offset + i))
+        return json({ revision: queue.revision, offset, items })
+      } catch {
+        return json({ error: '读取队列失败' }, 503)
+      }
+    }
+    if (request.method === 'GET' && path === '/api/events') {
+      return feed.open()
+    }
+    if (request.method === 'GET' && path === '/api/artwork') {
+      return artwork.read(url.searchParams.get('id'))
+    }
+    if (request.method === 'GET' && path === '/api/lyrics') {
+      try {
+        return json(await lyrics.read(Number(url.searchParams.get('track'))))
+      } catch {
+        return json({ error: '读取歌词失败' }, 503)
+      }
+    }
+    if (request.method === 'POST' && path === '/api/hello') {
+      const body = await bodyJson(request)
+      const origin = String(body.origin || '').slice(0, 120)
+      if (origin) {
+        lastSeen = origin
+        await publish()
+      }
+      return json({ ok: true })
+    }
+    if (request.method === 'POST' && path === '/api/control') {
+      const body = await bodyJson(request)
+      try {
+        const result = ['favorite', 'remove-index', 'mode'].includes(body.action)
+          ? await runControl(body) : await output.desktopControl(() => runControl(body))
+        if (body.action === 'seek') progress = null
+        if (['play-index', 'remove-index', 'next', 'previous', 'toggle'].includes(body.action)) queueCache = undefined
+        const state = await snapshot().catch(() => null)
+        if (state && body.action === 'seek') state.seeked = true
+        if (state) feed.send(state)
+        return json({ ...result, state })
+      } catch (error) {
+        const message = String((error && error.message) || error)
+        ctx.log.warn('伴屏指令失败', { action: String(body && body.action), message })
+        return json({ error: message }, 400)
+      }
+    }
+    if (path === '/favicon.ico') return new Response(null, { status: 204 })
+    return new Response('Not found', {
+      status: 404,
+      headers: { 'content-type': 'text/plain; charset=utf-8' },
+    })
+  }
+
+  async function publish() {
+    try {
+      await ctx.ui.views.setState('remote', {
+        running: Boolean(handle),
+        url: handle ? handle.url : '',
+        port: handle ? handle.port : 0,
+        lan,
+        lastSeen,
+        error: lastError,
+        preview,
+      })
+    } catch {
+      // 侧栏没有打开时忽略：页面打开后会主动调用 remote.status 拉一次。
+    }
+  }
+
+  function playbackPreview(state) {
+    return {
+      status: state.status,
+      track: state.track,
+      count: state.queue.count,
+      index: state.queue.currentIndex,
+    }
+  }
+
+  function updatePreview(state) {
+    if (!handle) return
+    const next = playbackPreview(state)
+    if (JSON.stringify(next) === JSON.stringify(preview)) return
+    preview = next
+    void publish()
+  }
+
+  async function stopServer() {
+    const current = handle
+    handle = null
+    await output.stop().catch(() => ctx.log.warn('停止浏览器播放时未能恢复电脑音量，将在下次启动时重试'))
+    preview = null
+    feed.close()
+    artwork.clear()
+    playbackTrack = null
+    progress = null
+    queueCache = undefined
+    if (current) {
+      try {
+        await current.close()
+      } catch {
+        // 已经关闭
+      }
+    }
+    lan = false
+  }
+
+  async function ensureGrant(key, operation) {
+    const { status } = await ctx.permissions.query({ key })
+    if (status === 'granted') return true
+    if (
+      status === 'denied' ||
+      status === 'restricted' ||
+      status === 'unavailable' ||
+      status === 'undeclared'
+    ) {
+      return false
+    }
+    const result = await ctx.permissions.request({ key, intent: operation && operation.userIntent })
+    return result.status === 'granted'
+  }
+
+  async function startServer(useLan, operation) {
+    if (starting) throw new Error('正在启动，请稍候')
+    starting = true
+    try {
+      const required = [
+        ['remote-serve', '「在本机运行网络服务」'],
+        ...(useLan ? [['remote-lan', '「允许局域网设备访问插件服务」']] : []),
+        ['player-read', '「读取播放状态和队列」'],
+        ['player-control', '「控制播放和播放队列」'],
+        ['music-control', '「控制其他音源的队列曲目」'],
+      ]
+      const missing = []
+      for (const [key, label] of required) {
+        const granted = await ensureGrant(key, operation)
+        if (!granted) missing.push(label)
+      }
+      if (missing.length) {
+        throw new Error('缺少插件权限：' + missing.join('、') + '。请在插件权限里允许后重试')
+      }
+      // 已授权的音源可补齐打开伴屏前就已开始播放的歌曲。
+      await ensureGrant('lyrics-read', operation).catch(() => false)
+      await ensureGrant('cover-read', operation).catch(() => false)
+      await ensureGrant('audio-read', operation).catch(() => false)
+      await ensureGrant('outputs', operation).catch(() => false)
+      const operations = await ctx.app?.operations?.list().catch(() => [])
+      favoriteSupported = Boolean(operations?.some(item => item.name === 'track.like'))
+      favoriteGranted = favoriteSupported && await ensureGrant('favorite-write', operation).catch(() => false)
+      lastFavorite = undefined
+      await stopServer()
+      await output.recover()
+      const started = await ctx.server.serve(handleRequest, {
+        lan: useLan,
+        permissionKey: 'remote-serve',
+        ...(useLan ? { lanPermissionKey: 'remote-lan' } : {}),
+      })
+      handle = started
+      lan = useLan
+      lastError = ''
+      void feed.update()
+      await publish()
+      return { running: true, url: started.url, port: started.port, lan }
+    } catch (error) {
+      lastError = String((error && error.message) || error)
+      handle = null
+      lan = false
+      await publish()
+      throw error
+    } finally {
+      starting = false
+    }
+  }
+
+  async function statusSnapshot() {
+    return {
+      running: Boolean(handle),
+      url: handle ? handle.url : '',
+      port: handle ? handle.port : 0,
+      lan,
+      lastSeen,
+      error: lastError,
+    }
+  }
+
+  ctx.actions.register('remote.start', async (input, operation) => {
+    const useLan = !(input && input.lan === false)
+    return startServer(useLan, operation)
+  })
+
+  ctx.actions.register('remote.stop', async () => {
+    await stopServer()
+    await publish()
+    return { running: false }
+  })
+
+  ctx.actions.register('remote.status', async () => {
+    const info = await statusSnapshot()
+    try {
+      const now = await snapshot()
+      return { ...info, preview: playbackPreview(now) }
+    } catch (error) {
+      info.error = String((error && error.message) || error)
+      return info
+    }
+  })
+
+  // 插件关闭或禁用时释放端口，避免端口被上一次运行占用。
+  ctx.effects.add(() => stopServer())
+  void output.recover().catch(() => {})
+  for (const event of ['player.changed', 'player.progress', 'queue.changed']) {
+    const off = ctx.events?.on(
+      event,
+      (data) => {
+        if (event === 'player.progress' && handle && playbackTrack != null &&
+            Number.isFinite(data?.positionMs) && data.positionMs >= 0) {
+          progress = { track: playbackTrack, at: Date.now(), positionMs: data.positionMs, durationMs: data.durationMs }
+        } else if (event === 'player.changed') {
+          progress = null
+        }
+        if (event !== 'player.progress') queueCache = undefined
+        if (handle) void feed.update()
+      },
+      READ(),
+    )
+    if (off) ctx.effects.add(off)
+  }
+  const offLyrics = ctx.events?.on('lyrics.changed', (document) => {
+    lyrics.update(document)
+    if (handle) void feed.update()
+  }, READ())
+  if (offLyrics) ctx.effects.add(offLyrics)
+  const offDevices = ctx.events?.on('devices.changed', () => {
+    if (handle) void output.devicesChanged()
+  }, call('outputs'))
+  if (offDevices) ctx.effects.add(offDevices)
+  const offPermissions = ctx.events?.on('permissions.changed', async ({ keys }) => {
+    if (!favoriteSupported || !keys.includes('favorite-write')) return
+    favoriteGranted = (await ctx.permissions.query({ key: 'favorite-write' })).status === 'granted'
+    if (handle) void feed.update()
+  }, READ())
+  if (offPermissions) ctx.effects.add(offPermissions)
+
+  ctx.log.info('在侧栏打开「澜音伴屏」即可启动伴屏服务')
+})

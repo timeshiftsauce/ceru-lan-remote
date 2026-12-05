@@ -1,0 +1,39 @@
+{
+  "name": "lan-remote",
+  "version": "0.1.23",
+  "author": "时迁酱",
+  "homepage": "https://shiqianjiang.cn",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "ceru-plugin dev",
+    "build:mobile": "npm --prefix mobile run build",
+    "embed": "node scripts/embed-mobile.mjs",
+    "build": "npm run build:mobile && npm run embed && npm run build:plugin",
+    "build:plugin": "ceru-plugin build && node scripts/compact-artifact.mjs",
+    "typecheck": "ceru-plugin typecheck",
+    "validate": "ceru-plugin validate dist/plugin.js",
+    "preview": "ceru-plugin preview dist/plugin.js",
+    "check:compat": "ceru-plugin check-compat",
+    "check:remote": "node scripts/check-remote.mjs",
+    "check:output": "node scripts/check-output.mjs",
+    "check:page": "node scripts/check-page.mjs",
+    "preview:web": "node scripts/serve-preview.mjs"
+  },
+  "dependencies": {
+    "@shiqianjiang/ceru-plugin-sdk": "^3.0.0",
+    "base64-js": "1.5.1",
+    "fflate": "0.8.3"
+  },
+  "devDependencies": {
+    "@shiqianjiang/ceru-plugin-cli": "^3.0.0",
+    "@shiqianjiang/ceru-plugin-issuer": "3.0.1",
+    "esbuild": "0.28.2",
+    "jsdom": "^31.0.1",
+    "prettier": "^3.6.2",
+    "tdesign-vue-next": "1.15.4",
+    "typescript": "~5.9.3",
+    "vue": "^3.5.21"
+  }
+}

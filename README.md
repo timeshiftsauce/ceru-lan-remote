@@ -1,0 +1,94 @@
+# 澜音伴屏
+
+在同一 Wi-Fi 下，用手机看同步歌词、管理队列，控制电脑上的澜音播放。
+
+- 在电脑侧栏打开「澜音伴屏」，可启停服务、查看访问地址与权限状态。
+- 手机端使用 Vue 3 和 Vant 4。页面打包成单文件 HTML 后嵌入插件，由插件的 HTTP 服务提供。
+
+## 安装与使用
+
+在澜音的社区插件中安装「澜音伴屏」，或从 [GitHub Releases](https://github.com/timeshiftsauce/ceru-lan-remote/releases) 下载签名的 `plugin.js`，在插件管理中从本地文件安装。插件使用 Host API v3，无需单独填写账号、Cookie 或 API Key。
+
+打开侧栏「澜音伴屏」，允许局域网访问并启动服务。手机连上同一个 Wi-Fi 后，在浏览器打开 `http://电脑局域网IP:端口`。任何能访问该端口的设备都能控制播放，请在可信网络中使用。
+
+![桌面播放页与同步歌词](docs/screenshots/remote-main.webp)
+
+| 手机播放页 | 播放队列 |
+| --- | --- |
+| ![手机播放页](docs/screenshots/remote-phone.webp) | ![手机播放队列](docs/screenshots/remote-queue.webp) |
+
+## 用到的宿主能力
+
+| 声明键 | 权限 | 用途 |
+| --- | --- | --- |
+| `player-read` | `player.read` | 读取播放状态与队列 |
+| `player-control` | `player.control` | 播放/暂停、切歌、跳转、音量、播放模式、队列删歌 |
+| `music-control` | `music.control` | 允许宿主识别队列里来自其他音源的曲目 |
+| `lyrics-read` | `music.read` | 获取当前曲目的歌词 |
+| `cover-read` | `network.request` | 读取当前封面，供手机和桌面伴屏取色 |
+| `audio-read` | `network.request` | 分段读取浏览器播放的音频 |
+| `audio-private` | `network.private` | 音源给出本机服务地址时，由插件读取音频 |
+| `outputs` | `devices.control` | 列出和选择电脑音频输出和澜音已发现的 DLNA 设备 |
+| `favorite-write` | `library.write` | 通过宿主的 `track.like` 操作收藏或取消收藏公开曲目 |
+| `remote-serve` | `network.serve` | 在电脑本机启动伴屏服务 |
+| `remote-lan` | `network.serve.lan` | 允许同一局域网内的手机访问 |
+
+点歌用 `ctx.player.play(ref, …)` 播放队列中原有的曲目。宿主拒绝点播或队列已经变化时，伴屏会显示错误并刷新队列。
+
+## 界面
+
+- 手机底栏和桌面右下角的投放图标打开设备面板。选择「此浏览器」后，网页优先直连音源，必要时使用插件的同源 Range 接口。澜音音量降为零，跟随浏览器的曲目、进度和暂停状态。接近曲终时，电脑暂停等待浏览器按当前模式续播。浏览器连续 7 秒没有上报时，澜音暂停并恢复原音量。选回「澜音电脑」可交回播放。
+- 此模式需要音源提供可读取的 HTTP(S) 地址。`ceru-media://`、`ceru-local://` 曲目仅能在澜音中播放。
+- 在「播放设备」中展开「电脑音频输出」可切换系统默认设备、扬声器或耳机。DLNA 的主动扫描和断开位于电脑澜音的「设置 → 播放与音效 → 音频输出」。伴屏可以打开电脑设置，并自动更新设备列表。
+- 手机点封面切换歌词，播放键控制播放和暂停。歌词页静置 5 秒后，底部控件淡出，顶部保留封面和歌名。滑动歌词可同时唤回底栏，首次轻点只唤回控件。底栏可见时，轻点歌词跳到该句，行底色在 0.8 秒内淡入淡出。长按时高亮，松手即消失。
+- 桌面左栏放封面和播放控制，右栏显示歌词或队列。交叉箭头切换随机，循环箭头在列表循环与单曲循环之间切换。手机底栏最右侧的模式图标可直接选列表循环、单曲循环和随机播放。
+- 手机队列用底部抽屉展示，两端按可视范围绘制队列。点行即点歌，行尾 `⋯` 可立即播放或从队列移除。队列打开时，点封面可收起队列并回到之前的视图。
+- 公开曲目可从伴屏收藏。宿主未向伴屏提供跨音源收藏状态查询，首次点击会设置为已收藏，再点可取消。本地和账号私有曲目隐藏收藏键。
+- 手机通过 SSE 长连接接收播放和队列状态，指令走同源 HTTP POST。长连接不可用时回退到状态轮询，播放进度在两次更新之间按本地时钟插值。
+
+## 开发
+
+```bash
+npm ci
+npm --prefix mobile ci        # 手机端前端
+npm run build                 # 构建手机页面 → 嵌入插件 → 构建 dist/plugin.js
+npm run validate              # 校验产物
+npm run check:remote          # 离线验收：路由/状态/控制/错误分支/启停
+npm run check:page            # 离线验收：jsdom 里真跑一遍手机页面
+npm run check:output          # 浏览器播放、分段请求和交接恢复
+```
+
+只想看手机页面效果（不需要装到澜音里）：
+
+```bash
+npm run build
+npm run preview:web   # 打印 http://127.0.0.1:端口/，用浏览器按手机尺寸打开
+```
+
+`mobile/` 是独立的前端工程。构建会将单文件页面用 gzip 压缩并嵌入插件，首次访问时解压并缓存。发布包还会压缩逻辑模块和桌面组件。
+
+发行包使用 Ed25519 签名。下载本仓库的 `publisher.public.pem` 后，可使用 Ceru CLI 校验下载的插件。
+
+```bash
+npx --no-install ceru-plugin validate dist/plugin.js --trusted-key publisher.public.pem
+```
+
+## 桌面验收步骤
+
+1. `npm run build` 后，在澜音「设置 → 插件管理 → 管理设置 → 插件开发者模式」添加 `dist/plugin.js`。
+2. 打开侧栏「澜音伴屏」，按提示授予本机服务、局域网服务（启用时）、读取播放状态、控制播放及控制其他音源曲目的权限。
+3. 点「启动服务」，页面显示本机地址与端口。
+4. 手机与电脑连同一个 Wi-Fi，在手机浏览器打开 `http://电脑局域网IP:端口`（电脑 IP 可在系统 Wi-Fi 设置里查看，形如 `192.168.1.23`）。
+5. 在澜音里放一首歌，确认手机页面能跟随：标题/封面/进度、播放暂停、上一首/下一首、拖动进度、音量、循环与随机、队列抽屉点歌。
+6. 停止服务后手机页面应断开；禁用插件后端口也应释放。
+
+## 已知限制
+
+- 局域网地址需要用户自己查看电脑 IP；手机首次成功访问后，桌面侧栏会记住该地址（由页面通过 `/api/hello` 回传）。二维码入口尚未实现。
+- 依赖桌面与 CLI 3.0.x（`hostApi ^3.0.0`）；v2 宿主用不了本机服务与播放控制。
+
+## 作者与许可
+
+作者为时迁酱。[作者主页](https://shiqianjiang.cn) · [问题反馈](https://github.com/timeshiftsauce/ceru-lan-remote/issues)
+
+源码按 AGPL-3.0-only 发布，依赖各自保留原许可。[完整许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
