@@ -6,10 +6,11 @@ const sameTrack = (a, b) => Boolean(a && b && a.providerId === b.providerId &&
   String(a.id) === String(b.id) && a.connectionId === b.connectionId && a.pluginId === b.pluginId)
 const recoveryKey = 'browser-output-original-volume'
 
-export function createBrowserOutput(ctx, call, notify) {
+export function createBrowserOutput(ctx, call, notify, readQueue) {
   const read = () => ctx.player.getState(call('player-read'))
   const control = () => call('player-control')
   let active, pending, timer
+  let lastQueueIndex = -1
   let cast = ''
   let devicesRevision = 0
   let generation = Date.now()
@@ -80,7 +81,7 @@ export function createBrowserOutput(ctx, call, notify) {
     const pick = input.pick || 'current'
     if (pick !== 'current') {
       if (!session || (input.session != null && input.session !== session.id)) throw Error('浏览器播放已结束')
-      const queue = await ctx.queue.get(call('player-read'))
+      const queue = await readQueue(pick === 'index')
       if (!queue.items?.length || (input.revision != null && input.revision !== queue.revision))
         throw Error('播放队列已变化，请重新选择')
       const i = queue.items.findIndex(row => sameTrack(row.ref, session.media.ref))
@@ -299,10 +300,13 @@ export function createBrowserOutput(ctx, call, notify) {
   }
   return {
     view, leader, devices, devicesChanged, command, audio,
-    queueIndex(queue) {
-      if (!queue || !active) return queue ? Number(queue.currentIndex) : -1
-      if (sameTrack(queue.items?.[queue.currentIndex]?.ref, active.media.ref)) return queue.currentIndex
-      return queue.items?.findIndex(item => sameTrack(item.ref, active.media.ref)) ?? -1
+    queueIndex(queue, ref) {
+      if (!queue || !ref) return -1
+      if (sameTrack(queue.items[queue.currentIndex]?.ref, ref)) return queue.currentIndex
+      if (!sameTrack(queue.items[lastQueueIndex]?.ref, ref)) {
+        lastQueueIndex = queue.items.findIndex(item => sameTrack(item.ref, ref))
+      }
+      return lastQueueIndex
     },
     desktopControl: task => serial(() => {
       if (active) throw Error('请在正在播放的浏览器中操作或切回澜音')

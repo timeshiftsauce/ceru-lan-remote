@@ -35,7 +35,7 @@ function json(data, status = 200) {
 }
 
 export default definePlugin((ctx) => {
-  /** @type {{ url: string, port: number, close: () => Promise<void> } | null} */
+  /** @type {{ url: string, port: number, lanUrls?: readonly string[], close: () => Promise<void> } | null} */
   let handle = null
   let lan = false
   let starting = false
@@ -48,7 +48,7 @@ export default definePlugin((ctx) => {
   let playbackTrack = null
   let progress = null
   const feed = createStateFeed(snapshot, updatePreview)
-  const output = createBrowserOutput(ctx, call, () => { if (handle) void feed.update() })
+  const output = createBrowserOutput(ctx, call, () => { if (handle) void feed.update() }, readQueue)
   const readPlayback = () => output.leader() || ctx.player.getState(READ())
   const lyrics = createLyricsService(ctx, readPlayback, () => call('lyrics-read'))
   const artwork = createArtworkService(ctx, readPlayback, () => call('cover-read'))
@@ -89,11 +89,26 @@ export default definePlugin((ctx) => {
   }
 
   let queueCache
-  function readQueue() {
-    if (!queueCache || Date.now() >= queueCache.expires) {
-      queueCache = { expires: Date.now() + 4000, data: ctx.queue.get(READ()) }
+  function rememberQueue(queue) {
+    queueCache = Array.isArray(queue?.items) ? Promise.resolve(queue) : undefined
+  }
+
+  async function readQueue(refresh = false) {
+    // Playback heartbeats and page requests share one queue until its contents change.
+    if (refresh || !queueCache) queueCache = ctx.queue.get(READ())
+    const pending = queueCache
+    try {
+      const queue = await pending
+      if (pending === queueCache) return queue
+    } catch (error) {
+      if (pending === queueCache) {
+        queueCache = undefined
+        throw error
+      }
     }
-    return queueCache.data
+    // A newer event or read can arrive while the original RPC is in flight.
+    if (queueCache) return readQueue()
+    throw Error('播放队列已变化，请重试')
   }
 
   async function snapshot() {
@@ -135,7 +150,7 @@ export default definePlugin((ctx) => {
       favoriteAvailable: canFavorite(player.track?.ref),
       favoriteHint: favoriteGranted ? '' : '请在澜音的插件权限中允许修改收藏',
       queue: {
-        currentIndex: output.queueIndex(queue),
+        currentIndex: output.queueIndex(queue, player.track?.ref),
         revision: queue?.revision,
         count: entries.length,
         items: entries.length <= 200 ? entries.map(queueItemView) : undefined,
@@ -198,7 +213,7 @@ export default definePlugin((ctx) => {
       if (!Object.keys(mode).length) throw new Error('播放模式参数无效')
       await ctx.player.setMode(mode, CONTROL())
     } else if (action === 'play-index' || action === 'remove-index') {
-      const queue = await ctx.queue.get(READ())
+      const queue = await readQueue(true)
       if (options.revision != null && queue.revision !== options.revision) {
         throw new Error('播放队列刚刚变化，请重新选择')
       }
@@ -207,7 +222,11 @@ export default definePlugin((ctx) => {
       if (!item || !item.ref) throw new Error('这首歌已不在队列中')
       // Keep the original queue entry, including provider metadata and its position.
       if (action === 'play-index') await ctx.player.play(item.ref, CONTROL())
-      else await ctx.queue.remove([item.ref], CONTROL())
+      else {
+        const before = queueCache
+        const updated = await ctx.queue.remove([item.ref], CONTROL())
+        if (queueCache === before) rememberQueue(updated)
+      }
     } else {
       throw new Error('未知操作：' + action)
     }
@@ -298,7 +317,6 @@ export default definePlugin((ctx) => {
         const result = ['favorite', 'remove-index', 'mode'].includes(body.action)
           ? await runControl(body) : await output.desktopControl(() => runControl(body))
         if (body.action === 'seek') progress = null
-        if (['play-index', 'remove-index', 'next', 'previous', 'toggle'].includes(body.action)) queueCache = undefined
         const state = await snapshot().catch(() => null)
         if (state && body.action === 'seek') state.seeked = true
         if (state) feed.send(state)
@@ -321,6 +339,7 @@ export default definePlugin((ctx) => {
       await ctx.ui.views.setState('remote', {
         running: Boolean(handle),
         url: handle ? handle.url : '',
+        lanUrls: handle?.lanUrls ?? null,
         port: handle ? handle.port : 0,
         lan,
         lastSeen,
@@ -437,7 +456,7 @@ export default definePlugin((ctx) => {
       catch { lastError = '服务已启动，但本次端口未能保存' }
       void feed.update()
       await publish()
-      return { running: true, url: started.url, port: started.port, lan }
+      return { running: true, url: started.url, lanUrls: started.lanUrls ?? null, port: started.port, lan }
     } catch (error) {
       lastError = String((error && error.message) || error)
       await publish()
@@ -451,6 +470,7 @@ export default definePlugin((ctx) => {
     return {
       running: Boolean(handle),
       url: handle ? handle.url : '',
+      lanUrls: handle?.lanUrls ?? null,
       port: handle ? handle.port : 0,
       lan,
       lastSeen,
@@ -497,7 +517,7 @@ export default definePlugin((ctx) => {
         } else if (event === 'player.changed') {
           progress = null
         }
-        if (event !== 'player.progress') queueCache = undefined
+        if (event === 'queue.changed' && (handle || queueCache)) rememberQueue(data)
         if (handle) void feed.update()
       },
       READ(),
@@ -514,6 +534,7 @@ export default definePlugin((ctx) => {
   }, call('outputs'))
   if (offDevices) ctx.effects.add(offDevices)
   const offPermissions = ctx.events?.on('permissions.changed', async ({ keys }) => {
+    if (keys.includes('player-read')) queueCache = undefined
     if (!favoriteSupported || !keys.includes('favorite-write')) return
     favoriteGranted = (await ctx.permissions.query({ key: 'favorite-write' })).status === 'granted'
     if (handle) void feed.update()

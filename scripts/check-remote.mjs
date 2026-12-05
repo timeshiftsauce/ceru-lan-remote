@@ -253,6 +253,38 @@ assert.equal(tail.items[9].index, 4999)
 assert.equal(tail.items[9].title, 'Track 4999')
 assert.equal(tail.revision, large.revision)
 
+// The desktop publishes player.changed even while the queue is unchanged.
+const queueReads = () => host.calls.filter(call => call === 'queue.get').length
+const readsBeforePlayback = queueReads()
+player.track = queueItems[4999]
+for (let tick = 0; tick < 4; tick++) {
+  host.emit('player.changed', player)
+  host.emit('player.progress', { positionMs: tick * 1000, durationMs: player.durationMs })
+  const current = (await (await get('/api/state')).json()).queue
+  assert.equal(current.currentIndex, 4999, '电脑切歌后更新队列高亮')
+}
+assert.equal(queueReads(), readsBeforePlayback, '播放同步复用整表')
+
+// Deliver a new queue while the previous get() is still in flight.
+const getQueue = host.ctx.queue.get
+const pendingQueue = Promise.withResolvers()
+const requested = Promise.withResolvers()
+host.ctx.queue.get = () => { requested.resolve(); return pendingQueue.promise }
+host.emit('queue.changed')
+const pageInFlight = get('/api/queue?offset=0&limit=1')
+await requested.promise
+const changed = { revision: 'replacement', items: [player.track], currentIndex: 0 }
+host.emit('queue.changed', changed)
+pendingQueue.resolve({ revision: large.revision, items: queueItems, currentIndex: 4999 })
+assert.equal((await (await pageInFlight).json()).revision, changed.revision)
+const afterChange = (await (await get('/api/state')).json()).queue
+assert.deepEqual([afterChange.count, afterChange.currentIndex], [1, 0])
+host.ctx.queue.get = async () => { throw Error('player-read revoked') }
+host.emit('permissions.changed', { keys: ['player-read'] })
+assert.equal((await get('/api/queue')).status, 503, '撤权后不能读取已缓存的队列')
+host.ctx.queue.get = getQueue
+assert.equal((await get('/api/queue')).status, 200, '失败的读取可在恢复授权后重试')
+
 // ---------------------------------------------------------------- 停止
 const stopped = await actions.get('remote.stop')()
 assert.equal(stopped.running, false, '服务已停止')

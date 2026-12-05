@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useAction, useViewState } from '@shiqianjiang/ceru-plugin-sdk/vue'
 
 const push = useViewState()
@@ -9,7 +9,7 @@ const fetchStatus = useAction('remote.status')
 
 const pending = ref('')
 const error = ref('')
-const copied = ref(false)
+const copied = ref('')
 const allowLan = ref(true)
 const local = ref({ running: false, url: '', port: 0, lan: false, lastSeen: '', preview: null })
 
@@ -32,22 +32,21 @@ const statusText = computed(
     })[preview.value?.status] || '未在播放',
 )
 
-// TODO: 宿主为局域网监听返回可访问地址后，首次启动即可显示手机链接。
-const phoneAddress = computed(() => {
-  if (!current.value.lan || !current.value.lastSeen) return ''
+const phoneAddresses = computed(() => {
+  if (!current.value.lan) return []
+  if (Array.isArray(current.value.lanUrls)) return current.value.lanUrls
+  // Older hosts expose only the loopback address until a phone connects.
+  if (!current.value.lastSeen) return []
   try {
     const url = new URL(current.value.lastSeen)
-    if (url.protocol !== 'http:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return ''
+    if (url.protocol !== 'http:' || ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return []
     url.port = String(current.value.port)
-    return url.origin
+    return [url.origin]
   } catch {
-    return ''
+    return []
   }
 })
-const shareAddress = computed(() => phoneAddress.value || current.value.url)
-watch(shareAddress, () => {
-  copied.value = false
-})
+const shareAddresses = computed(() => phoneAddresses.value.length ? phoneAddresses.value : [current.value.url])
 
 function merge(info) {
   if (info) local.value = { ...local.value, ...info }
@@ -61,7 +60,7 @@ async function run(name, task) {
   if (pending.value) return
   pending.value = name
   error.value = ''
-  copied.value = false
+  copied.value = ''
   try {
     merge(await task())
     await refresh()
@@ -84,11 +83,11 @@ function changePort() {
   return run('port', () => startRemote({ lan: allowLan.value, changePort: true }))
 }
 
-async function copyAddress() {
-  if (!shareAddress.value) return
+async function copyAddress(address) {
+  if (!address) return
   try {
-    await navigator.clipboard.writeText(shareAddress.value)
-    copied.value = true
+    await navigator.clipboard.writeText(address)
+    copied.value = address
     error.value = ''
   } catch {
     error.value = '复制失败，请选中地址后手动复制'
@@ -137,10 +136,10 @@ onMounted(async () => {
         </div>
 
         <div v-if="current.running" class="access">
-          <span class="field-label">{{ phoneAddress ? '手机访问地址' : '本机访问地址' }}</span>
-          <div class="address-row">
-            <code>{{ shareAddress }}</code>
-            <button type="button" class="copy" @click="copyAddress">
+          <span class="field-label">{{ phoneAddresses.length ? '手机访问地址' : '本机访问地址' }}</span>
+          <div v-for="address in shareAddresses" :key="address" class="address-row">
+            <code>{{ address }}</code>
+            <button type="button" class="copy" @click="copyAddress(address)">
               <svg
                 viewBox="0 0 24 24"
                 aria-hidden="true"
@@ -150,16 +149,17 @@ onMounted(async () => {
                 stroke-linecap="round"
                 stroke-linejoin="round"
               >
-                <path v-if="copied" d="m5 12 4 4L19 6" />
+                <path v-if="copied === address" d="m5 12 4 4L19 6" />
                 <path
                   v-else
                   d="M8 16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2m-4 2h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z"
                 />
               </svg>
-              {{ copied ? '已复制' : '复制' }}
+              {{ copied === address ? '已复制' : '复制' }}
             </button>
           </div>
-          <p v-if="phoneAddress">在手机浏览器打开这个地址。</p>
+          <p v-if="phoneAddresses.length > 1">在手机浏览器打开与手机同一网络的地址。</p>
+          <p v-else-if="phoneAddresses.length">在手机浏览器打开这个地址。</p>
           <p v-else-if="current.lan">
             在手机浏览器输入 <code class="inline">http://电脑的局域网 IP:{{ current.port }}</code
             >。
