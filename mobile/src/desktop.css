@@ -286,6 +286,8 @@
     opacity 0.2s,
     visibility 0s 0.2s;
 }
+.desktop-view.lyrics-only .now-playing { display: none; }
+.desktop-view.lyrics-only .lyrics-stage { grid-column: 1 / -1; width: min(88%, 1024px); margin: 0 auto; }
 
 .desktop-view .top,
 .desktop-view #view-tools {

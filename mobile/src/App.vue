@@ -66,7 +66,7 @@ const lyricsActive = computed(
 useLyricsWakeLock(computed(() => lyricsActive.value && (remote.connected || Boolean(browserPlayback.session))))
 const visitedLyrics = ref(false)
 const { hidden: controlsHidden, wakeTap, holdLyricLayout } = useLyricControls(
-  computed(() => layout.value === 'portrait' && lyricsActive.value && remote.connected),
+  computed(() => layout.value === 'portrait' && lyricsActive.value && remote.connected && remote.display.autoHide !== false),
 )
 watch(
   lyricsActive,
@@ -475,6 +475,7 @@ function openQueue() {
     :style="{ '--cover-color': coverColor }"
     :class="{
       'lyrics-mode': lyricsOpen,
+      'lyrics-only': !phoneLayout && lyricsVisible && remote.display.leftPanel === false,
       'phone-view': phoneLayout,
       'phone-landscape': layout === 'landscape',
       'desktop-view': !phoneLayout,
@@ -483,11 +484,12 @@ function openQueue() {
       'hold-lyric-layout': holdLyricLayout,
     }"
   >
-    <div class="ambient" :class="{ flowing: playing && documentVisible }" aria-hidden="true">
+    <div class="ambient" :class="{ flowing: playing && documentVisible && remote.display.backgroundMotion !== false }" aria-hidden="true">
       <Transition name="art">
         <img v-if="artwork" :key="artwork" :src="artwork" referrerpolicy="no-referrer" alt="" />
       </Transition>
-      <AlbumBackground :image="sampledImage" :playing="playing" :visible="documentVisible" />
+      <AlbumBackground :key="remote.display.renderer || 'mesh'" :kind="remote.display.renderer || 'mesh'"
+        :image="sampledImage" :playing="playing && remote.display.backgroundMotion !== false" :visible="documentVisible" />
     </div>
 
     <header v-if="!phoneLayout" class="top">
@@ -515,7 +517,7 @@ function openQueue() {
           <span />
         </button>
         <div class="artwork-frame">
-          <div ref="coverElement" class="artwork" :class="{ resting: !playing }">
+          <div ref="coverElement" class="artwork" :class="{ resting: !playing && remote.display.pauseCover !== false }">
             <span class="sleeve">
               <Transition name="art">
                 <img

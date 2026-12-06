@@ -1,8 +1,9 @@
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
-import { BackgroundRender, MeshGradientRenderer } from '@applemusic-like-lyrics/core'
+import { BackgroundRender, MeshGradientRenderer, PixiRenderer, IsolationRenderer, TitaniumRenderer } from '@applemusic-like-lyrics/core'
 
-const props = defineProps({ image: Object, playing: Boolean, visible: Boolean })
+const props = defineProps({ image: Object, playing: Boolean, visible: Boolean, kind: String })
+const renderers = { mesh: MeshGradientRenderer, pixi: PixiRenderer, isolation: IsolationRenderer, titanium: TitaniumRenderer }
 const surface = ref(null)
 const ready = ref(false)
 const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -33,7 +34,7 @@ watch(
     try {
       if (!renderer) {
         try {
-          renderer = BackgroundRender.new(MeshGradientRenderer)
+          renderer = BackgroundRender.new(renderers[props.kind] || MeshGradientRenderer)
         } catch {
           unavailable = true
           return

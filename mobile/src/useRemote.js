@@ -19,6 +19,9 @@ export const remote = reactive({
   lyrics: null,
   items: [],
   favorite: null,
+  showTranslation: false,
+  display: {},
+  showRomanization: false,
   favoriteAvailable: false,
   favoriteHint: '',
   queueCount: 0,
@@ -87,6 +90,9 @@ function apply(data) {
   remote.lyrics = data.lyrics || null
   const queue = data.queue || {}
   remote.favorite = data.favorite ?? null
+  remote.showTranslation = data.display?.translation === true
+  remote.display = data.display || {}
+  remote.showRomanization = data.display?.romanization === true
   remote.favoriteAvailable = Boolean(data.favoriteAvailable)
   remote.favoriteHint = data.favoriteHint || ''
   remote.items = Array.isArray(queue.items) ? queue.items : []

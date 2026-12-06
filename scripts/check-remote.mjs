@@ -6,6 +6,14 @@ import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createMockHost, loadArtifact } from './mock-host.mjs'
+import { lyricAnnotations } from '../mobile/src/lyricAnnotations.js'
+
+const syllables = [{startTimeMs:26886,text:'ze'}, {startTimeMs:27374,text:'fong'}]
+const annotated = {romanization:'ze fong', romanizations:[{text:'ze fong',words:syllables}],
+  words:[{startTimeMs:26886,text:'这',romanization:'ze'}, {startTimeMs:27374,text:'风'}], translation:'译文'}
+assert.deepEqual(lyricAnnotations(annotated,true,true), {wordReadings:['ze','fong'],romanLyric:'',translatedLyric:'译文'})
+assert.deepEqual(lyricAnnotations(annotated,false,false), {wordReadings:['',''],romanLyric:'',translatedLyric:''})
+assert.equal(lyricAnnotations({...annotated,words:[]},true,false).romanLyric,'ze fong')
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const plugin = loadArtifact(await readFile(path.join(root, 'dist', 'plugin.js'), 'utf8'))
@@ -18,6 +26,22 @@ host.ctx.storage = { get: async k => settings.get(k), set: async (k, v) => setti
 const lyricLine = { startTimeMs: 12000, endTimeMs: 14000, text: '音源歌词' }
 host.ctx.music.tracks = { lyrics: async (track) => ({ track, lines: [lyricLine], offsetMs: 0 }) }
 const favoriteWrites = []
+const likedIds = new Set(['a'])
+let readFails = false
+host.ctx.library = { playlists: {
+  async list({ permissionKey, location }) {
+    assert.equal(permissionKey, 'favorite-read')
+    assert.equal(location, 'local')
+    if (readFails) throw new Error('收藏读取暂不可用')
+    return { items: [{ name: '澜音我的喜欢', ref: { location, id: 'favorites' } }] }
+  },
+  async getTracks({ target, permissionKey, cursor }) {
+    assert.equal(permissionKey, 'favorite-read')
+    assert.equal(target.id, 'favorites')
+    if (!cursor) return { items: [{ ref: { ...queueItems[0].ref, providerId: 'another' } }], nextCursor: '2' }
+    return { items: queueItems.filter(item => likedIds.has(item.ref.id)) }
+  },
+} }
 host.ctx.app = {
   operations: { list: async () => [{ name: 'track.like' }] },
   async call(name, input, service) {
@@ -28,6 +52,8 @@ host.ctx.app = {
       title: 'Fixture One', metadata: { artists: ['Fixture A'] },
     })
     favoriteWrites.push(input.liked)
+    if (input.liked) likedIds.add(input.track.ref.id)
+    else likedIds.delete(input.track.ref.id)
   },
 }
 let canWriteFavorites = false
@@ -76,7 +102,28 @@ assert.deepEqual(html.match(/(?:src|href)="(?:https?:)?\/\//g) || [], [], '页�
 
 // ---------------------------------------------------------------- 状态
 const state = await (await get('/api/state')).json()
-assert.equal(state.favorite, null)
+assert.equal(state.favorite, true, '初次打开读取已经喜欢的歌曲')
+likedIds.delete('a')
+host.emit('library.changed', {})
+assert.equal((await (await get('/api/state')).json()).favorite, false, '电脑端取消收藏')
+const desktopLike = (id, liked, flags = {}) => host.emit('track.like:done', {
+  input: { track: { ref: { kind: 'track', providerId: 'fixture', id } }, liked },
+  failed: false, prevented: false, ...flags,
+})
+desktopLike('b', true)
+assert.equal((await (await get('/api/state')).json()).favorite, false, '其他歌曲的完成事件不改变当前红心')
+desktopLike('a', true)
+assert.equal((await (await get('/api/state')).json()).favorite, true, '桌面喜欢完成后实时同步')
+desktopLike('a', false, { prevented: true })
+desktopLike('a', false, { failed: true })
+assert.equal((await (await get('/api/state')).json()).favorite, true)
+desktopLike('a', false)
+assert.equal((await (await get('/api/state')).json()).favorite, false)
+assert.equal(state.display.romanization, false)
+assert.equal(state.display.translation, false)
+await actions.get('remote.display')({key:'romanization',enabled:true}, op())
+assert.equal((await (await get('/api/state')).json()).display.romanization, true)
+assert.equal(settings.get('remote-lyric-display').romanization, true)
 assert.equal(state.favoriteAvailable, true)
 assert.match(state.favoriteHint, /允许修改收藏/)
 const favorite = (value) => post('/api/control', {action: 'favorite', value: { track: state.lyrics.track, liked: value }})
@@ -86,7 +133,9 @@ canWriteFavorites = true
 host.emit('permissions.changed', { keys: ['favorite-write'] })
 assert.equal((await (await get('/api/state')).json()).favoriteHint, '')
 assert.equal((await (await favorite(true)).json()).state.favorite, true)
+readFails = true
 assert.equal((await (await favorite(false)).json()).state.favorite, false)
+readFails = false
 assert.deepEqual(favoriteWrites, [true, false])
 const coverPath = state.track.artworkPath
 assert.equal((await get('/api/artwork?url=https://example.com/other')).status, 204)
@@ -301,6 +350,7 @@ const relaunched = createMockHost()
 relaunched.ctx.storage = host.ctx.storage
 await loadArtifact(await readFile(path.join(root, 'dist', 'plugin.js'), 'utf8')).activate(relaunched.ctx)
 const restart = (changePort = false) => relaunched.actions.get('remote.start')({ lan: false, changePort }, op())
+assert.equal((await relaunched.actions.get('remote.status')()).display.romanization,true)
 assert.equal((await restart()).port, started.port, '插件重新加载后复用上次端口')
 await relaunched.actions.get('remote.stop')()
 const occupied = createServer()

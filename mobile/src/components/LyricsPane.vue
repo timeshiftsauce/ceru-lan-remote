@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { LyricPlayer } from '@applemusic-like-lyrics/vue'
 import '@applemusic-like-lyrics/core/style.css'
 import { api } from '../api'
+import { lyricAnnotations } from '../lyricAnnotations'
 import { playing, position, remote } from '../useRemote'
 import { browserPlayback } from '../browserPlayback'
 
@@ -125,12 +126,13 @@ const lines = computed(() => {
       }
     }
     const endTime = Math.max(startTime, endMs + offset)
+    const notes = lyricAnnotations(line, remote.showRomanization, remote.showTranslation)
     const words = line.words?.length
-      ? line.words.map((word) => ({
+      ? line.words.map((word, i) => ({
           word: word.text,
           startTime: Math.max(0, word.startTimeMs + offset),
           endTime: singleUntimedWord ? endTime : Math.max(0, word.endTimeMs + offset),
-          romanWord: word.romanization || '',
+          romanWord: notes.wordReadings[i],
           obscene: false,
         }))
       : [{ word: line.text, startTime, endTime, romanWord: '', obscene: false }]
@@ -138,8 +140,8 @@ const lines = computed(() => {
       words,
       startTime,
       endTime,
-      translatedLyric: line.translations?.[0]?.text || line.translation || '',
-      romanLyric: line.romanizations?.[0]?.text || line.romanization || '',
+      translatedLyric: notes.translatedLyric,
+      romanLyric: notes.romanLyric,
       isBG: Boolean(line.isBackground),
       isDuet: Boolean(line.isDuet),
     }
@@ -199,14 +201,15 @@ onBeforeUnmount(() => {
       v-if="lines.length"
       ref="playerView"
       class="lyrics-player"
+      :style="remote.display.immersive ? { '--amll-lp-color': 'color-mix(in srgb, var(--cover-color, white) 30%, white)' } : undefined"
       :lyric-lines="lines"
       :current-time="lyricTime"
       :disabled="!active"
       :playing="active && playing"
       :optimize-options="lyricOptions"
       @line-click="seekLine"
-      :enable-spring="!reducedMotion"
-      :enable-blur="!phone && !reducedMotion"
+      :enable-spring="remote.display.spring !== false && !reducedMotion"
+      :enable-blur="(typeof remote.display.blur === 'boolean' ? remote.display.blur : !phone) && !reducedMotion"
       :enable-scale="phone && !reducedMotion"
       :align-position="phone ? 0.2 : 0.28"
       align-anchor="center"

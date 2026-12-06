@@ -3,6 +3,7 @@ import { renderPage } from './page.js'
 import { createStateFeed } from './state-feed.js'
 import { createLyricsService } from './lyrics-service.js'
 import { createArtworkService } from './artwork-service.js'
+import { loadDisplay, validDisplay } from './display.js'
 import { createBrowserOutput } from './browser-output.js'
 
 /**
@@ -44,6 +45,11 @@ export default definePlugin((ctx) => {
   let lastSeen = ''
   let lastError = ''
   let preview = null
+  let display = loadDisplay()
+  const displayKey = 'remote-lyric-display'
+  let displayWrite = Promise.resolve(ctx.storage?.get(displayKey)).then(saved => {
+    display = loadDisplay(saved)
+  }).catch(() => {})
   let lastSampledAt = 0
   let playbackTrack = null
   let progress = null
@@ -80,7 +86,54 @@ export default definePlugin((ctx) => {
 
   let favoriteSupported = false
   let favoriteGranted = false
+  let favoriteReadable = false
+  let favoriteRead
   let lastFavorite
+  let observedFavorite
+  const playlists = ctx.library?.playlists
+  async function* pages(read) {
+    let cursor
+    const seen = new Set()
+    do {
+      const page = await read(cursor)
+      yield page.items
+      cursor = page.nextCursor
+      if (cursor && seen.has(cursor)) throw new Error('收藏歌单分页异常')
+      seen.add(cursor)
+    } while (cursor)
+  }
+  async function loadFavoriteKeys() {
+    let target
+    for await (const items of pages(cursor => playlists.list({ location: 'local', cursor, ...call('favorite-read') }))) {
+      for (const row of items) {
+        if (row.ref.location !== 'local' || !['我的喜欢', '澜音我的喜欢'].includes(row.name)) continue
+        if (target) return null
+        target = row.ref
+      }
+    }
+    if (!target) return null
+    const keys = new Set()
+    for await (const items of pages(cursor => playlists.getTracks({ target, cursor, ...call('favorite-read') }))) {
+      for (const { ref } of items) {
+        if (canFavorite(ref)) keys.add(JSON.stringify([ref.providerId, ref.id]))
+      }
+    }
+    return keys
+  }
+  async function readFavorite(ref, track) {
+    if (!track || !canFavorite(ref)) return null
+    if (favoriteReadable) {
+      const key = JSON.stringify([ref.providerId, ref.id])
+      if (observedFavorite?.key === key && Date.now() - observedFavorite.at < 15000) return observedFavorite.liked
+      if (!favoriteRead || Date.now() - favoriteRead.at > 15000) {
+        favoriteRead = { at: Date.now(), result: loadFavoriteKeys().catch(() => null) }
+      }
+      const keys = await favoriteRead.result
+      if (observedFavorite?.key === key && (!keys || Date.now() - observedFavorite.at < 15000)) return observedFavorite.liked
+      if (keys) return keys.has(key)
+    }
+    return lastFavorite?.track === track ? lastFavorite.liked : null
+  }
   function canFavorite(ref) {
     return favoriteSupported && ref?.kind === 'track' && ref.scope === 'provider' &&
       !ref.connectionId && !['local', 'private'].includes(ref.providerId) &&
@@ -132,6 +185,7 @@ export default definePlugin((ctx) => {
       (!player.durationMs || !progress.durationMs || Math.abs(progress.durationMs - player.durationMs) <= 1000)
       ? progress : null
     const entries = Array.isArray(queue?.items) ? queue.items : []
+    const favorite = await readFavorite(player.track?.ref, lyricState?.track)
     return {
       sampledAt,
       playbackSampledAt: leader?.sampledAt ?? liveProgress?.at ?? desktopReadAt,
@@ -146,9 +200,10 @@ export default definePlugin((ctx) => {
       shuffle: Boolean(player.shuffle),
       track,
       lyrics: lyricState,
-      favorite: lastFavorite && lastFavorite.track === lyricState?.track ? lastFavorite.liked : null,
+      display,
+      favorite,
       favoriteAvailable: canFavorite(player.track?.ref),
-      favoriteHint: favoriteGranted ? '' : '请在澜音的插件权限中允许修改收藏',
+      favoriteHint: !favoriteGranted ? '请在澜音的插件权限中允许修改收藏' : '',
       queue: {
         currentIndex: output.queueIndex(queue, player.track?.ref),
         revision: queue?.revision,
@@ -206,6 +261,8 @@ export default definePlugin((ctx) => {
         liked: options.liked,
       }, call('favorite-write'))
       lastFavorite = { track: options.track, liked: options.liked }
+      observedFavorite = undefined
+      favoriteRead = undefined
     } else if (action === 'mode') {
       const mode = {}
       if (['off', 'one', 'all'].includes(options.repeat)) mode.repeat = options.repeat
@@ -345,6 +402,7 @@ export default definePlugin((ctx) => {
         lastSeen,
         error: lastError,
         preview,
+        display,
       })
     } catch {
       // 侧栏没有打开时忽略：页面打开后会主动调用 remote.status 拉一次。
@@ -431,6 +489,10 @@ export default definePlugin((ctx) => {
       await ensureGrant('outputs', operation).catch(() => false)
       const operations = await ctx.app?.operations?.list().catch(() => [])
       favoriteSupported = Boolean(operations?.some(item => item.name === 'track.like'))
+      observedFavorite = undefined
+      favoriteReadable = !!playlists?.getTracks && await ensureGrant('favorite-read', operation).catch(() => false)
+      favoriteRead = undefined
+      await displayWrite
       favoriteGranted = favoriteSupported && await ensureGrant('favorite-write', operation).catch(() => false)
       lastFavorite = undefined
       const saved = lastPort || await ctx.storage?.get(portKey)
@@ -467,7 +529,9 @@ export default definePlugin((ctx) => {
   }
 
   async function statusSnapshot() {
+    await displayWrite
     return {
+      display,
       running: Boolean(handle),
       url: handle ? handle.url : '',
       lanUrls: handle?.lanUrls ?? null,
@@ -481,6 +545,21 @@ export default definePlugin((ctx) => {
   ctx.actions.register('remote.start', async (input, operation) => {
     const useLan = !(input && input.lan === false)
     return startServer(useLan, operation, input?.changePort === true)
+  })
+
+  ctx.actions.register('remote.display', async (input) => {
+    if (!validDisplay(input?.key, input?.enabled))
+      throw Error('无效的显示设置')
+    const save = displayWrite.then(async () => {
+      const next = { ...display, [input.key]: input.enabled }
+      await ctx.storage.set(displayKey, next)
+      display = next
+    })
+    displayWrite = save.catch(() => {})
+    await save
+    await publish()
+    if (handle) await feed.update()
+    return { display }
   })
 
   ctx.actions.register('remote.stop', async () => {
@@ -533,9 +612,28 @@ export default definePlugin((ctx) => {
     if (handle) void output.devicesChanged(list)
   }, call('outputs'))
   if (offDevices) ctx.effects.add(offDevices)
+  const offFavorite = ctx.events?.on('track.like:done', ({ input, failed, prevented }) => {
+    if (!handle || !favoriteReadable || failed || prevented) return
+    const ref = input?.track?.ref
+    if (!ref || typeof input.liked !== 'boolean') return
+    observedFavorite = { key: JSON.stringify([ref.providerId, ref.id]), liked: input.liked, at: Date.now() }
+    favoriteRead = undefined
+    void feed.update()
+  })
+  if (offFavorite) ctx.effects.add(offFavorite)
+  const offLibrary = ctx.events?.on('library.changed', () => {
+    observedFavorite = undefined
+    favoriteRead = undefined
+    if (handle && favoriteReadable) void feed.update()
+  }, call('favorite-read'))
+  if (offLibrary) ctx.effects.add(offLibrary)
   const offPermissions = ctx.events?.on('permissions.changed', async ({ keys }) => {
     if (keys.includes('player-read')) queueCache = undefined
-    if (!favoriteSupported || !keys.includes('favorite-write')) return
+    if (!favoriteSupported || !keys.some(key => key === 'favorite-write' || key === 'favorite-read')) return
+    observedFavorite = undefined
+    favoriteRead = undefined
+    lastFavorite = undefined
+    favoriteReadable = !!playlists?.getTracks && (await ctx.permissions.query({ key: 'favorite-read' })).status === 'granted'
     favoriteGranted = (await ctx.permissions.query({ key: 'favorite-write' })).status === 'granted'
     if (handle) void feed.update()
   }, READ())
