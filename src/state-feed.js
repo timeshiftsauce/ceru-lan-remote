@@ -87,5 +87,5 @@ export function createStateFeed(readState, onState) {
     timer = undefined
   }
 
-  return { open, close, update, send }
+  return { open, close, update, send, hasListeners: () => listeners.size > 0 }
 }

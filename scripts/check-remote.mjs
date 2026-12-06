@@ -28,8 +28,14 @@ host.ctx.music.tracks = { lyrics: async (track) => ({ track, lines: [lyricLine],
 const favoriteWrites = []
 const likedIds = new Set(['a'])
 let readFails = false
+let favoriteLists = 0
+let pauseFavoritePage
+let elapsedMs = 0
+const wallTime = Date.now
+Date.now = () => wallTime() + elapsedMs
 host.ctx.library = { playlists: {
   async list({ permissionKey, location }) {
+    favoriteLists++
     assert.equal(permissionKey, 'favorite-read')
     assert.equal(location, 'local')
     if (readFails) throw new Error('收藏读取暂不可用')
@@ -39,7 +45,9 @@ host.ctx.library = { playlists: {
     assert.equal(permissionKey, 'favorite-read')
     assert.equal(target.id, 'favorites')
     if (!cursor) return { items: [{ ref: { ...queueItems[0].ref, providerId: 'another' } }], nextCursor: '2' }
-    return { items: queueItems.filter(item => likedIds.has(item.ref.id)) }
+    const items = queueItems.filter(item => likedIds.has(item.ref.id))
+    if (pauseFavoritePage) await pauseFavoritePage()
+    return { items }
   },
 } }
 host.ctx.app = {
@@ -119,6 +127,28 @@ desktopLike('a', false, { failed: true })
 assert.equal((await (await get('/api/state')).json()).favorite, true)
 desktopLike('a', false)
 assert.equal((await (await get('/api/state')).json()).favorite, false)
+const readsBefore = favoriteLists
+elapsedMs += 60000
+await Promise.all(Array.from({length: 4}, () => get('/api/state').then(r => r.json())))
+assert.equal(favoriteLists, readsBefore, '多个网页共享收藏缓存')
+likedIds.add('a') // Simulate a desktop change with no notification.
+elapsedMs += 300000
+await actions.get('remote.status')()
+assert.equal(favoriteLists, readsBefore, '宿主预览不会触发过期缓存校准')
+assert.equal((await (await get('/api/state')).json()).favorite, true, '漏发通知由网页活跃期间的核对修复')
+assert.equal(favoriteLists, readsBefore + 1)
+elapsedMs += 300000
+let releasePage
+const pageReady = new Promise(ready => {
+  pauseFavoritePage = () => new Promise(resolve => { releasePage = resolve; ready() })
+})
+const pendingState = get('/api/state').then(r => r.json())
+await pageReady
+likedIds.delete('a')
+desktopLike('a', false)
+pauseFavoritePage = undefined
+releasePage()
+assert.equal((await pendingState).favorite, false, '核对期间的取消喜欢优先于旧歌单快照')
 assert.equal(state.display.romanization, false)
 assert.equal(state.display.translation, false)
 await actions.get('remote.display')({key:'romanization',enabled:true}, op())

@@ -53,7 +53,7 @@ export default definePlugin((ctx) => {
   let lastSampledAt = 0
   let playbackTrack = null
   let progress = null
-  const feed = createStateFeed(snapshot, updatePreview)
+  const feed = createStateFeed(() => snapshot(feed.hasListeners()), updatePreview)
   const output = createBrowserOutput(ctx, call, () => { if (handle) void feed.update() }, readQueue)
   const readPlayback = () => output.leader() || ctx.player.getState(READ())
   const lyrics = createLyricsService(ctx, readPlayback, () => call('lyrics-read'))
@@ -87,9 +87,19 @@ export default definePlugin((ctx) => {
   let favoriteSupported = false
   let favoriteGranted = false
   let favoriteReadable = false
-  let favoriteRead
+  function emptyFavorites() {
+    return { keys: null, changes: new Map(), pending: null, checkedAt: 0, retryAt: 0 }
+  }
+  let favorites = emptyFavorites()
   let lastFavorite
-  let observedFavorite
+  function recordFavorite(ref, liked) {
+    const key = JSON.stringify([ref.providerId, ref.id])
+    if (!favorites.keys || favorites.pending) favorites.changes.set(key, liked)
+    if (favorites.keys) {
+      if (liked) favorites.keys.add(key)
+      else favorites.keys.delete(key)
+    }
+  }
   const playlists = ctx.library?.playlists
   async function* pages(read) {
     let cursor
@@ -120,17 +130,35 @@ export default definePlugin((ctx) => {
     }
     return keys
   }
-  async function readFavorite(ref, track) {
+  async function readFavorite(ref, track, webActive) {
     if (!track || !canFavorite(ref)) return null
     if (favoriteReadable) {
       const key = JSON.stringify([ref.providerId, ref.id])
-      if (observedFavorite?.key === key && Date.now() - observedFavorite.at < 15000) return observedFavorite.liked
-      if (!favoriteRead || Date.now() - favoriteRead.at > 15000) {
-        favoriteRead = { at: Date.now(), result: loadFavoriteKeys().catch(() => null) }
+      const cache = favorites
+      const now = Date.now()
+      if (webActive && now >= cache.retryAt && (!cache.keys || now - cache.checkedAt >= 300000)) {
+        if (!cache.pending && cache.keys) cache.changes.clear()
+        cache.pending ??= loadFavoriteKeys().then(keys => {
+          if (!keys) {
+            cache.keys = null
+            return
+          }
+          for (const [id, liked] of cache.changes) {
+            if (liked) keys.add(id)
+            else keys.delete(id)
+          }
+          cache.keys = keys
+          cache.changes.clear()
+          cache.checkedAt = Date.now()
+        }).catch(() => {}).finally(() => {
+          cache.pending = null
+          cache.retryAt = Date.now() + 30000
+        })
+        await cache.pending
       }
-      const keys = await favoriteRead.result
-      if (observedFavorite?.key === key && (!keys || Date.now() - observedFavorite.at < 15000)) return observedFavorite.liked
-      if (keys) return keys.has(key)
+      if (cache !== favorites) return readFavorite(ref, track, webActive)
+      if (cache.changes.has(key)) return cache.changes.get(key)
+      if (cache.keys) return cache.keys.has(key)
     }
     return lastFavorite?.track === track ? lastFavorite.liked : null
   }
@@ -164,7 +192,7 @@ export default definePlugin((ctx) => {
     throw Error('播放队列已变化，请重试')
   }
 
-  async function snapshot() {
+  async function snapshot(webActive = false) {
     const sampledAt = Math.max(Date.now(), lastSampledAt + 1)
     lastSampledAt = sampledAt
     const desktop = await ctx.player.getState(READ())
@@ -185,7 +213,7 @@ export default definePlugin((ctx) => {
       (!player.durationMs || !progress.durationMs || Math.abs(progress.durationMs - player.durationMs) <= 1000)
       ? progress : null
     const entries = Array.isArray(queue?.items) ? queue.items : []
-    const favorite = await readFavorite(player.track?.ref, lyricState?.track)
+    const favorite = await readFavorite(player.track?.ref, lyricState?.track, webActive)
     return {
       sampledAt,
       playbackSampledAt: leader?.sampledAt ?? liveProgress?.at ?? desktopReadAt,
@@ -261,8 +289,7 @@ export default definePlugin((ctx) => {
         liked: options.liked,
       }, call('favorite-write'))
       lastFavorite = { track: options.track, liked: options.liked }
-      observedFavorite = undefined
-      favoriteRead = undefined
+      if (favoriteReadable) recordFavorite(ref, options.liked)
     } else if (action === 'mode') {
       const mode = {}
       if (['off', 'one', 'all'].includes(options.repeat)) mode.repeat = options.repeat
@@ -330,7 +357,7 @@ export default definePlugin((ctx) => {
     }
     if (request.method === 'GET' && path === '/api/state') {
       try {
-        return json(await snapshot())
+        return json(await snapshot(true))
       } catch (error) {
         return json({ error: String((error && error.message) || error) }, 500)
       }
@@ -347,6 +374,7 @@ export default definePlugin((ctx) => {
       }
     }
     if (request.method === 'GET' && path === '/api/events') {
+      if (Date.now() - favorites.checkedAt >= 30000) favorites.checkedAt = 0
       return feed.open()
     }
     if (request.method === 'GET' && path === '/api/artwork') {
@@ -374,7 +402,7 @@ export default definePlugin((ctx) => {
         const result = ['favorite', 'remove-index', 'mode'].includes(body.action)
           ? await runControl(body) : await output.desktopControl(() => runControl(body))
         if (body.action === 'seek') progress = null
-        const state = await snapshot().catch(() => null)
+        const state = await snapshot(true).catch(() => null)
         if (state && body.action === 'seek') state.seeked = true
         if (state) feed.send(state)
         return json({ ...result, state })
@@ -427,6 +455,7 @@ export default definePlugin((ctx) => {
   }
 
   async function stopServer() {
+    favorites = emptyFavorites()
     const current = handle
     handle = null
     await output.stop().catch(() => ctx.log.warn('停止浏览器播放时未能恢复电脑音量，将在下次启动时重试'))
@@ -489,9 +518,7 @@ export default definePlugin((ctx) => {
       await ensureGrant('outputs', operation).catch(() => false)
       const operations = await ctx.app?.operations?.list().catch(() => [])
       favoriteSupported = Boolean(operations?.some(item => item.name === 'track.like'))
-      observedFavorite = undefined
       favoriteReadable = !!playlists?.getTracks && await ensureGrant('favorite-read', operation).catch(() => false)
-      favoriteRead = undefined
       await displayWrite
       favoriteGranted = favoriteSupported && await ensureGrant('favorite-write', operation).catch(() => false)
       lastFavorite = undefined
@@ -616,22 +643,19 @@ export default definePlugin((ctx) => {
     if (!handle || !favoriteReadable || failed || prevented) return
     const ref = input?.track?.ref
     if (!ref || typeof input.liked !== 'boolean') return
-    observedFavorite = { key: JSON.stringify([ref.providerId, ref.id]), liked: input.liked, at: Date.now() }
-    favoriteRead = undefined
+    recordFavorite(ref, input.liked)
     void feed.update()
   })
   if (offFavorite) ctx.effects.add(offFavorite)
   const offLibrary = ctx.events?.on('library.changed', () => {
-    observedFavorite = undefined
-    favoriteRead = undefined
+    favorites = emptyFavorites()
     if (handle && favoriteReadable) void feed.update()
   }, call('favorite-read'))
   if (offLibrary) ctx.effects.add(offLibrary)
   const offPermissions = ctx.events?.on('permissions.changed', async ({ keys }) => {
     if (keys.includes('player-read')) queueCache = undefined
     if (!favoriteSupported || !keys.some(key => key === 'favorite-write' || key === 'favorite-read')) return
-    observedFavorite = undefined
-    favoriteRead = undefined
+    favorites = emptyFavorites()
     lastFavorite = undefined
     favoriteReadable = !!playlists?.getTracks && (await ctx.permissions.query({ key: 'favorite-read' })).status === 'granted'
     favoriteGranted = (await ctx.permissions.query({ key: 'favorite-write' })).status === 'granted'
