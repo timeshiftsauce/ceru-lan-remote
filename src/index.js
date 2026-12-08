@@ -88,12 +88,17 @@ export default definePlugin((ctx) => {
   let favoriteGranted = false
   let favoriteReadable = false
   function emptyFavorites() {
-    return { keys: null, changes: new Map(), pending: null, checkedAt: 0, retryAt: 0 }
+    return { keys: null, changes: new Map(), pending: null, checkedAt: 0, retryAt: 0, current: null }
   }
   let favorites = emptyFavorites()
+  let hasFavoriteLookup = typeof ctx.favorites?.isLiked === 'function'
   let lastFavorite
   function recordFavorite(ref, liked) {
     const key = JSON.stringify([ref.providerId, ref.id])
+    if (hasFavoriteLookup) {
+      if (favorites.current?.key === key) favorites.current = { key, liked, checkedAt: Date.now() }
+      return
+    }
     if (!favorites.keys || favorites.pending) favorites.changes.set(key, liked)
     if (favorites.keys) {
       if (liked) favorites.keys.add(key)
@@ -136,7 +141,30 @@ export default definePlugin((ctx) => {
       const key = JSON.stringify([ref.providerId, ref.id])
       const cache = favorites
       const now = Date.now()
-      if (webActive && now >= cache.retryAt && (!cache.keys || now - cache.checkedAt >= 300000)) {
+      if (hasFavoriteLookup) {
+        if (webActive && (cache.current?.key !== key ||
+          (!cache.current.pending && now - cache.current.checkedAt >= 30000))) {
+          const entry = { key, liked: cache.current?.key === key ? cache.current.liked : null, checkedAt: now }
+          cache.current = entry
+          entry.pending = Promise.resolve().then(() => ctx.favorites.isLiked(ref, call('favorite-read')))
+            .then(liked => { if (typeof liked === 'boolean') entry.liked = liked })
+            .catch(error => {
+              if (String(error?.message ?? error) === 'Unsupported RPC method: services.favorites.isLiked') {
+                hasFavoriteLookup = false
+              }
+            })
+            .finally(() => { entry.pending = null })
+        }
+        if (cache.current?.key === key) await cache.current.pending
+        // A like event can replace the entry while the host lookup is pending.
+        // Read the latest entry for this track after the request settles.
+        if (cache !== favorites) return readFavorite(ref, track, webActive)
+        if (hasFavoriteLookup) {
+          const liked = cache.current?.key === key ? cache.current.liked : null
+          return liked ?? (lastFavorite?.track === track ? lastFavorite.liked : null)
+        }
+      }
+      if (webActive && playlists?.getTracks && now >= cache.retryAt && (!cache.keys || now - cache.checkedAt >= 300000)) {
         if (!cache.pending && cache.keys) cache.changes.clear()
         cache.pending ??= loadFavoriteKeys().then(keys => {
           if (!keys) {
@@ -374,7 +402,7 @@ export default definePlugin((ctx) => {
       }
     }
     if (request.method === 'GET' && path === '/api/events') {
-      if (Date.now() - favorites.checkedAt >= 30000) favorites.checkedAt = 0
+      if (!hasFavoriteLookup && Date.now() - favorites.checkedAt >= 30000) favorites.checkedAt = 0
       return feed.open()
     }
     if (request.method === 'GET' && path === '/api/artwork') {
@@ -518,7 +546,7 @@ export default definePlugin((ctx) => {
       await ensureGrant('outputs', operation).catch(() => false)
       const operations = await ctx.app?.operations?.list().catch(() => [])
       favoriteSupported = Boolean(operations?.some(item => item.name === 'track.like'))
-      favoriteReadable = !!playlists?.getTracks && await ensureGrant('favorite-read', operation).catch(() => false)
+      favoriteReadable = (hasFavoriteLookup || !!playlists?.getTracks) && await ensureGrant('favorite-read', operation).catch(() => false)
       await displayWrite
       favoriteGranted = favoriteSupported && await ensureGrant('favorite-write', operation).catch(() => false)
       lastFavorite = undefined
@@ -657,7 +685,7 @@ export default definePlugin((ctx) => {
     if (!favoriteSupported || !keys.some(key => key === 'favorite-write' || key === 'favorite-read')) return
     favorites = emptyFavorites()
     lastFavorite = undefined
-    favoriteReadable = !!playlists?.getTracks && (await ctx.permissions.query({ key: 'favorite-read' })).status === 'granted'
+    favoriteReadable = (hasFavoriteLookup || !!playlists?.getTracks) && (await ctx.permissions.query({ key: 'favorite-read' })).status === 'granted'
     favoriteGranted = (await ctx.permissions.query({ key: 'favorite-write' })).status === 'granted'
     if (handle) void feed.update()
   }, READ())

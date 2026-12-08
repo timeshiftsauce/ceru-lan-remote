@@ -398,4 +398,57 @@ try {
 }
 
 for (const dispose of host.ctx.effects.disposers) await dispose()
+
+for (const mode of ['supported', 'unsupported-rpc', 'missing-method']) {
+  const supported = mode === 'supported'
+  const fixture = createMockHost()
+  let lookups = 0
+  let playlistReads = 0
+  let temporarilyUnavailable = false
+  fixture.ctx.app = { operations: { list: async () => [{ name: 'track.like' }] } }
+  if (mode !== 'missing-method') fixture.ctx.favorites = {
+    async isLiked(ref, service) {
+      lookups++
+      assert.equal(service.permissionKey, 'favorite-read')
+      if (!supported) throw new Error('Unsupported RPC method: services.favorites.isLiked')
+      if (temporarilyUnavailable) throw new Error('Favorite lookup timed out')
+      return ref.id === 'a'
+    },
+  }
+  fixture.ctx.library = { playlists: {
+    async list() {
+      playlistReads++
+      return { items: [{ name: '我的喜欢', ref: { location: 'local', id: 'favorites' } }] }
+    },
+    async getTracks() {
+      return { items: [fixture.queueItems[0]] }
+    },
+  } }
+  await plugin.activate(fixture.ctx)
+  const { url } = await fixture.actions.get('remote.start')({ lan: false }, fixture.operation())
+  try {
+    const readState = async () => (await fetch(url + '/api/state')).json()
+    const read = await Promise.all([readState(), readState()])
+    assert.deepEqual(read.map(state => state.favorite), [true, true])
+    assert.equal(lookups, mode === 'missing-method' ? 0 : 1, '并发网页共享单曲查询')
+    assert.equal(playlistReads, supported ? 0 : 1, '仅在宿主缺少方法时读取喜欢歌单')
+    if (supported) {
+      temporarilyUnavailable = true
+      elapsedMs += 31000
+      assert.equal((await readState()).favorite, true, '短暂故障继续显示最近状态')
+      assert.equal(playlistReads, 0, '单曲查询超时不回退全量读取')
+      temporarilyUnavailable = false
+      fixture.player.track = fixture.queueItems[1]
+      assert.equal((await readState()).favorite, false, '切歌后查询新曲目并保留 false 结果')
+      assert.equal(lookups, 3)
+      assert.equal(playlistReads, 0)
+      fixture.emit('track.like:done', { input: { track: fixture.queueItems[1], liked: true } })
+      assert.equal((await readState()).favorite, true, '桌面收藏后立即更新')
+      assert.equal(lookups, 3, '收藏事件直接更新当前曲目缓存')
+    }
+  } finally {
+    await fixture.actions.get('remote.stop')()
+    for (const dispose of fixture.ctx.effects.disposers) await dispose()
+  }
+}
 console.log('OK 离线验收通过：路由 / 状态 / 控制 / 错误分支 / 启停')
